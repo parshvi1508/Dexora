@@ -1,0 +1,14 @@
+{
+  "id": "/cajainp1508/dexora-attention-extraction",
+  "title": "dexora-attention-extraction",
+  "code_file": "kaggle_attention_extraction.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "keywords": ["dexora", "xai", "attention", "attribution"],
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": []
+}

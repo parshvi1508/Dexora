@@ -1,0 +1,56 @@
+"""Simple SQL migration runner. Applies .sql files in sorted order."""
+
+import asyncio
+import sys
+from pathlib import Path
+
+import asyncpg
+
+
+MIGRATIONS_DIR = Path(__file__).parent
+TRACKING_TABLE = "_migrations"
+
+
+async def ensure_tracking_table(conn: asyncpg.Connection) -> None:
+    await conn.execute(f"""
+        CREATE TABLE IF NOT EXISTS {TRACKING_TABLE} (
+            name TEXT PRIMARY KEY,
+            applied_at TIMESTAMPTZ DEFAULT now()
+        )
+    """)
+
+
+async def get_applied(conn: asyncpg.Connection) -> set[str]:
+    rows = await conn.fetch(f"SELECT name FROM {TRACKING_TABLE}")
+    return {row["name"] for row in rows}
+
+
+async def run_migrations(database_url: str) -> None:
+    conn = await asyncpg.connect(database_url)
+    try:
+        await ensure_tracking_table(conn)
+        applied = await get_applied(conn)
+
+        sql_files = sorted(MIGRATIONS_DIR.glob("*.sql"))
+        for sql_file in sql_files:
+            if sql_file.name in applied:
+                print(f"  skip: {sql_file.name}")
+                continue
+
+            sql = sql_file.read_text(encoding="utf-8")
+            async with conn.transaction():
+                await conn.execute(sql)
+                await conn.execute(
+                    f"INSERT INTO {TRACKING_TABLE} (name) VALUES ($1)",
+                    sql_file.name,
+                )
+            print(f"  applied: {sql_file.name}")
+
+        print("migrations complete")
+    finally:
+        await conn.close()
+
+
+if __name__ == "__main__":
+    url = sys.argv[1] if len(sys.argv) > 1 else "postgresql://dexora:dexora@localhost:5432/dexora"
+    asyncio.run(run_migrations(url))

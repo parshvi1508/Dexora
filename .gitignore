@@ -1,0 +1,44 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+!.env.production.example
+kaggle_token.txt
+*.key
+*.pem
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+venv/
+.venv/
+
+# Testing & coverage
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+tests/load/results/
+tests/synthetic/results.json
+tests/synthetic/report.md
+
+# Claude Code local config
+.claude/
+
+# Notebooks output (generated, may contain data)
+notebooks/output/
+notebooks/exported_traces.json
+
+# IDE & OS
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+Thumbs.db
+.DS_Store

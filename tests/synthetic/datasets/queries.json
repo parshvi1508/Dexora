@@ -1,0 +1,22 @@
+[
+  {"id": "q_001", "text": "What are the critical security issues?", "relevant_docs": ["doc_001", "doc_010"], "expected_keyword": "CRITICAL"},
+  {"id": "q_002", "text": "How is revenue trending?", "relevant_docs": ["doc_002", "doc_012"], "expected_keyword": null},
+  {"id": "q_003", "text": "What performance improvements were made?", "relevant_docs": ["doc_003", "doc_008"], "expected_keyword": null},
+  {"id": "q_004", "text": "What is the customer satisfaction status?", "relevant_docs": ["doc_004"], "expected_keyword": null},
+  {"id": "q_005", "text": "What are the priority deployments?", "relevant_docs": ["doc_005"], "expected_keyword": "PRIORITY"},
+  {"id": "q_006", "text": "What infrastructure changes happened recently?", "relevant_docs": ["doc_006", "doc_003"], "expected_keyword": null},
+  {"id": "q_007", "text": "What does the competitive landscape look like?", "relevant_docs": ["doc_007"], "expected_keyword": null},
+  {"id": "q_008", "text": "How does the API rate limiting work?", "relevant_docs": ["doc_008"], "expected_keyword": null},
+  {"id": "q_009", "text": "What is the team retention rate?", "relevant_docs": ["doc_009"], "expected_keyword": null},
+  {"id": "q_010", "text": "What caused the recent outage?", "relevant_docs": ["doc_010"], "expected_keyword": "CRITICAL"},
+  {"id": "q_011", "text": "What new features are in beta?", "relevant_docs": ["doc_011"], "expected_keyword": null},
+  {"id": "q_012", "text": "How much did we save on cloud costs?", "relevant_docs": ["doc_012"], "expected_keyword": null},
+  {"id": "q_013", "text": "How accurate is the attribution system?", "relevant_docs": ["doc_013", "doc_015"], "expected_keyword": null},
+  {"id": "q_014", "text": "Did we pass the security audit?", "relevant_docs": ["doc_014", "doc_001"], "expected_keyword": null},
+  {"id": "q_015", "text": "How does drift detection work?", "relevant_docs": ["doc_015"], "expected_keyword": null},
+  {"id": "q_016", "text": "What are the most recent engineering updates?", "relevant_docs": ["doc_006", "doc_011", "doc_003"], "expected_keyword": null},
+  {"id": "q_017", "text": "Show me critical findings from all reports", "relevant_docs": ["doc_001", "doc_010", "doc_004"], "expected_keyword": "CRITICAL"},
+  {"id": "q_018", "text": "What ML systems are deployed?", "relevant_docs": ["doc_013", "doc_015", "doc_005"], "expected_keyword": null},
+  {"id": "q_019", "text": "Summarize all financial metrics", "relevant_docs": ["doc_002", "doc_012"], "expected_keyword": null},
+  {"id": "q_020", "text": "What reliability measures are in place?", "relevant_docs": ["doc_010", "doc_008", "doc_015"], "expected_keyword": null}
+]

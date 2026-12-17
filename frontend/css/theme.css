@@ -1,0 +1,115 @@
+:root {
+  --bg-deep: #060a1a;
+  --bg-primary: #0a0e27;
+  --bg-secondary: #101538;
+  --bg-card: rgba(14, 18, 45, 0.75);
+  --bg-elevated: #1a2048;
+  --bg-hover: rgba(30, 37, 85, 0.6);
+
+  --text-primary: #e8e6f0;
+  --text-secondary: #9b97b0;
+  --text-muted: #6b6880;
+  --text-accent: #00d4ff;
+
+  --accent-cyan: #00d4ff;
+  --accent-violet: #8b5cf6;
+  --accent-pink: #c084fc;
+  --accent-lavender: #c4a0e8;
+  --accent-peach: #e8a090;
+
+  --success: #34d399;
+  --warning: #fbbf24;
+  --error: #f87171;
+
+  --border: rgba(139, 92, 246, 0.12);
+  --border-hover: rgba(0, 212, 255, 0.3);
+  --glass-border: rgba(139, 92, 246, 0.18);
+
+  --glow-cyan: 0 0 20px rgba(0, 212, 255, 0.15);
+  --glow-violet: 0 0 20px rgba(139, 92, 246, 0.15);
+  --glow-pink: 0 0 30px rgba(192, 132, 252, 0.1);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+
+  --font-mono: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+
+  --transition: 200ms ease;
+  --transition-slow: 400ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+html, body {
+  height: 100%;
+  background: var(--bg-deep);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  min-height: 100vh;
+  position: relative;
+}
+
+#particle-canvas {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0.5;
+}
+
+::selection {
+  background: rgba(0, 212, 255, 0.3);
+  color: #fff;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg-deep);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(139, 92, 246, 0.3);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-violet);
+}
+
+a {
+  color: var(--accent-cyan);
+  text-decoration: none;
+  transition: color var(--transition);
+}
+a:hover {
+  color: var(--accent-pink);
+}
+
+/* Glass morphism utility */
+.glass-panel {
+  background: rgba(10, 14, 39, 0.65);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+}

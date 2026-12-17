@@ -1,0 +1,82 @@
+"""Async task runner with retry. Replaces Celery."""
+
+from __future__ import annotations
+
+import asyncio
+import functools
+import logging
+import uuid
+from typing import Any, Callable, Coroutine
+
+log = logging.getLogger(__name__)
+
+
+class TaskRunner:
+    __slots__ = ("_tasks",)
+
+    def __init__(self) -> None:
+        self._tasks: dict[str, dict] = {}
+
+    @property
+    def active_count(self) -> int:
+        return sum(1 for t in self._tasks.values() if t["status"] == "running")
+
+    def submit(self, name: str, coro: Coroutine) -> str:
+        tid = uuid.uuid4().hex[:12]
+        rec = {"id": tid, "name": name, "status": "running", "error": None, "handle": None}
+
+        async def _run() -> None:
+            try:
+                await coro
+                rec["status"] = "completed"
+            except Exception as exc:
+                rec["status"] = "failed"
+                rec["error"] = str(exc)
+                log.error("task %s failed: %s", tid, exc)
+
+        rec["handle"] = asyncio.create_task(_run())
+        self._tasks[tid] = rec
+        log.debug("task submitted: id=%s name=%s", tid, name)
+        return tid
+
+    def get(self, tid: str) -> dict | None:
+        return self._tasks.get(tid)
+
+    async def cancel(self, tid: str) -> bool:
+        rec = self._tasks.get(tid)
+        if rec and rec["handle"] and not rec["handle"].done():
+            rec["handle"].cancel()
+            rec["status"] = "failed"
+            rec["error"] = "cancelled"
+            log.info("task cancelled: id=%s name=%s", tid, rec["name"])
+            return True
+        return False
+
+    async def shutdown(self, timeout: float = 10.0) -> None:
+        running = [t["handle"] for t in self._tasks.values() if t["handle"] and not t["handle"].done()]
+        if not running:
+            log.debug("task runner shutdown: no running tasks")
+            return
+        log.info("task runner shutdown: waiting for %d tasks (timeout=%.1fs)", len(running), timeout)
+        _, pending = await asyncio.wait(running, timeout=timeout)
+        if pending:
+            log.warning("task runner shutdown: force-cancelling %d timed-out tasks", len(pending))
+        for t in pending:
+            t.cancel()
+
+
+def retry(max_retries: int = 3, backoff: float = 1.0, on: tuple = (Exception,)) -> Callable:
+    def dec(fn: Callable[..., Coroutine]) -> Callable:
+        @functools.wraps(fn)
+        async def wrap(*a: Any, **kw: Any) -> Any:
+            last: Exception | None = None
+            for attempt in range(max_retries + 1):
+                try:
+                    return await fn(*a, **kw)
+                except on as exc:
+                    last = exc
+                    if attempt < max_retries:
+                        await asyncio.sleep(backoff * (2 ** attempt))
+            raise last  # type: ignore[misc]
+        return wrap
+    return dec

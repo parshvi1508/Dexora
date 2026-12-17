@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dexora — Agent Observability</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/theme.css?v=2">
+  <link rel="stylesheet" href="css/components.css?v=2">
+  <link rel="stylesheet" href="css/views.css?v=2">
+</head>
+<body>
+  <div id="app">
+    <!-- Ambient particles -->
+    <canvas id="particle-canvas" aria-hidden="true"></canvas>
+
+    <!-- Toast notifications -->
+    <div id="toast-container" aria-live="polite"></div>
+
+    <!-- Navigation -->
+    <nav id="nav">
+      <div class="nav-brand">
+        <div class="brand-diamond">
+          <span class="brand-icon">◈</span>
+        </div>
+        <div class="brand-text-group">
+          <span class="brand-text">DEXORA</span>
+          <span class="brand-sub">agent observability</span>
+        </div>
+      </div>
+      <div class="nav-links">
+        <a href="#/" class="nav-link active" data-view="traces">
+          <span class="nav-link-icon">⬡</span> Traces
+        </a>
+        <a href="#/drift" class="nav-link" data-view="drift">
+          <span class="nav-link-icon">◇</span> Drift
+        </a>
+        <a href="#/health" class="nav-link" data-view="health">
+          <span class="nav-link-icon">◎</span> Health
+        </a>
+      </div>
+      <div class="nav-status">
+        <span id="ws-indicator" class="status-dot disconnected"></span>
+        <span id="ws-label">offline</span>
+      </div>
+    </nav>
+
+    <!-- Hero Landing -->
+    <section id="hero-landing" class="hero-section">
+      <div class="hero-bg-wrap">
+        <img src="../assets/AETHERIA4.png" alt="" class="hero-bg-img" loading="eager">
+        <div class="hero-bg-overlay"></div>
+      </div>
+      <div class="hero-content">
+        <div class="hero-badge">AI Agent Observability Platform</div>
+        <h1 class="hero-title">
+          <span class="hero-title-line">Observe the</span>
+          <span class="hero-title-accent">Unseen Dimensions</span>
+          <span class="hero-title-line">of AI</span>
+        </h1>
+        <p class="hero-desc">XAI attribution engine · drift detection · real-time trace streaming</p>
+        <div class="hero-stats">
+          <div class="hero-stat">
+            <span class="hero-stat-value" id="hero-trace-count">—</span>
+            <span class="hero-stat-label">Traces</span>
+          </div>
+          <div class="hero-stat-divider"></div>
+          <div class="hero-stat">
+            <span class="hero-stat-value" id="hero-agent-count">—</span>
+            <span class="hero-stat-label">Agents</span>
+          </div>
+          <div class="hero-stat-divider"></div>
+          <div class="hero-stat">
+            <span class="hero-stat-value" id="hero-status">—</span>
+            <span class="hero-stat-label">System</span>
+          </div>
+        </div>
+      </div>
+      <div class="hero-scroll-hint">
+        <span>↓</span>
+      </div>
+    </section>
+
+    <!-- Main content area -->
+    <main id="main">
+      <!-- Trace List View -->
+      <section id="view-traces" class="view active">
+        <div class="view-banner">
+          <img src="../assets/AETHERIA1.png" alt="" class="view-banner-img" loading="lazy">
+          <div class="view-banner-overlay"></div>
+          <div class="view-banner-content">
+            <h1>Agent Traces</h1>
+            <p class="view-banner-desc">Energy streams flowing between dimensional nodes</p>
+          </div>
+        </div>
+        <div class="view-body">
+          <div class="view-controls">
+            <div class="search-wrap">
+              <span class="search-icon">⌕</span>
+              <input type="text" id="filter-agent" placeholder="Filter by agent..." class="input-field">
+            </div>
+            <button id="btn-refresh" class="btn btn-ghost">↻ Refresh</button>
+          </div>
+          <div id="trace-table-wrap" class="table-wrap glass-panel">
+            <table id="trace-table" class="data-table">
+              <thead>
+                <tr>
+                  <th>Status</th>
+                  <th>Agent</th>
+                  <th>Trace ID</th>
+                  <th>Duration</th>
+                  <th>Tokens</th>
+                  <th>Model</th>
+                  <th>Time</th>
+                </tr>
+              </thead>
+              <tbody id="trace-tbody"></tbody>
+            </table>
+            <div id="trace-empty" class="empty-state hidden">
+              <div class="empty-scene">
+                <img src="../assets/AETHERIA8.png" alt="" class="empty-scene-img" loading="lazy">
+                <div class="empty-scene-overlay"></div>
+              </div>
+              <div class="empty-icon-wrap">
+                <span class="empty-icon-glyph">⬡</span>
+              </div>
+              <p>No traces found</p>
+              <p class="empty-hint">Ingest traces via the SDK to see them here</p>
+            </div>
+            <div id="trace-loading" class="loading-state hidden">
+              <div class="spinner"></div>
+              <p>Loading traces...</p>
+            </div>
+          </div>
+          <div id="trace-pagination" class="pagination">
+            <button id="btn-load-more" class="btn btn-secondary hidden">Load More</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Trace Detail View -->
+      <section id="view-detail" class="view">
+        <div class="view-banner view-banner-sm">
+          <img src="../assets/AETHERIA7.png" alt="" class="view-banner-img" loading="lazy">
+          <div class="view-banner-overlay"></div>
+          <div class="view-banner-content">
+            <button id="btn-back-traces" class="btn btn-ghost btn-back">← Back</button>
+            <h1 id="detail-title">Trace Detail</h1>
+          </div>
+        </div>
+        <div class="view-body">
+          <div id="detail-meta" class="detail-meta"></div>
+          <div id="detail-spans" class="spans-container glass-panel">
+            <h2>Spans</h2>
+            <div id="span-waterfall" class="waterfall"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Attribution View -->
+      <section id="view-attribution" class="view">
+        <div class="view-banner view-banner-sm">
+          <img src="../assets/AETHERIA5.png" alt="" class="view-banner-img" loading="lazy">
+          <div class="view-banner-overlay"></div>
+          <div class="view-banner-content">
+            <button id="btn-back-detail" class="btn btn-ghost btn-back">← Back</button>
+            <h1>Attribution Analysis</h1>
+          </div>
+        </div>
+        <div class="view-body">
+          <div id="attr-content">
+            <div id="attr-loading" class="loading-state hidden">
+              <div class="spinner"></div>
+              <p>Computing attribution...</p>
+            </div>
+            <div id="attr-empty" class="empty-state hidden">
+              <div class="empty-scene">
+                <img src="../assets/AETHERIA5.png" alt="" class="empty-scene-img" loading="lazy">
+                <div class="empty-scene-overlay"></div>
+              </div>
+              <div class="empty-icon-wrap">
+                <span class="empty-icon-glyph">◈</span>
+              </div>
+              <p>Attribution not yet computed</p>
+              <button id="btn-compute-attr" class="btn btn-primary">Compute Now</button>
+            </div>
+            <div id="attr-result" class="hidden">
+              <div id="attr-badges" class="badge-row"></div>
+              <div id="attr-influence" class="attr-panel influence-panel hidden"></div>
+              <div class="attr-grid">
+                <div class="attr-panel glass-panel">
+                  <h3>Input Heatmap</h3>
+                  <p class="attr-hint">Click a segment for counterfactual replay</p>
+                  <div id="attr-heatmap" class="heatmap"></div>
+                </div>
+                <div class="attr-panel glass-panel">
+                  <h3>Segment Scores</h3>
+                  <div id="attr-bars" class="bar-chart"></div>
+                </div>
+              </div>
+              <div id="attr-counterfactual" class="attr-panel cf-panel hidden"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Drift View -->
+      <section id="view-drift" class="view">
+        <div class="view-banner">
+          <img src="../assets/AETHERIA6.png" alt="" class="view-banner-img" loading="lazy">
+          <div class="view-banner-overlay"></div>
+          <div class="view-banner-content">
+            <h1>Drift Detection</h1>
+            <p class="view-banner-desc">Tracking dimensional shifts across agent landscapes</p>
+          </div>
+        </div>
+        <div class="view-body">
+          <div class="view-controls">
+            <div class="search-wrap">
+              <span class="search-icon">⌕</span>
+              <input type="text" id="drift-agent-input" placeholder="Agent name..." class="input-field">
+            </div>
+            <button id="btn-check-drift" class="btn btn-primary">Check</button>
+          </div>
+          <div id="drift-content">
+            <div id="drift-empty" class="empty-state">
+              <div class="empty-scene">
+                <img src="../assets/AETHERIA3.png" alt="" class="empty-scene-img" loading="lazy">
+                <div class="empty-scene-overlay"></div>
+              </div>
+              <div class="empty-icon-wrap">
+                <span class="empty-icon-glyph">◇</span>
+              </div>
+              <p>Enter an agent name to check drift status</p>
+            </div>
+            <div id="drift-result" class="hidden"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Health View -->
+      <section id="view-health" class="view">
+        <div class="view-banner">
+          <img src="../assets/AETHERIA2.png" alt="" class="view-banner-img" loading="lazy">
+          <div class="view-banner-overlay"></div>
+          <div class="view-banner-content">
+            <h1>System Health</h1>
+            <p class="view-banner-desc">The grand citadel — monitoring all connected realms</p>
+          </div>
+        </div>
+        <div class="view-body">
+          <div id="health-cards" class="health-grid"></div>
+          <div id="health-metrics" class="metrics-section glass-panel">
+            <h2>Endpoint Metrics</h2>
+            <div id="metrics-table-wrap"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Scenic footer -->
+    <footer id="footer">
+      <div class="footer-scene">
+        <img src="../assets/AETHERIA1.png" alt="" class="footer-panorama" loading="lazy">
+        <div class="footer-scene-overlay"></div>
+      </div>
+      <div class="footer-content">
+        <div class="footer-brand-group">
+          <span class="footer-brand">◈ DEXORA</span>
+          <span class="footer-tagline">observing the unseen dimensions of AI</span>
+        </div>
+        <div class="footer-links">
+          <span class="footer-link">SDK</span>
+          <span class="footer-divider">·</span>
+          <span class="footer-link">API Docs</span>
+          <span class="footer-divider">·</span>
+          <span class="footer-link">GitHub</span>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script src="config.js"></script>
+  <script type="module" src="js/components.js"></script>
+  <script type="module" src="js/api.js"></script>
+  <script type="module" src="js/router.js"></script>
+  <script type="module" src="js/views.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

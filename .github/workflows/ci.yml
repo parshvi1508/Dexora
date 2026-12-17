@@ -1,0 +1,199 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_stress:
+        description: "Run stress tests (load, fault injection, synthetic eval)"
+        type: boolean
+        default: false
+
+env:
+  PYTHON_VERSION: "3.11"
+  DATABASE_URL: postgresql://dexora:dexora@localhost:5432/dexora
+  REDIS_URL: redis://localhost:6379/0
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install ruff
+      - run: ruff check .
+      - run: ruff format --check .
+
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - run: pip install .[dev]
+      - run: mypy dexora/ --ignore-missing-imports
+
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - run: pip install .[dev]
+      - run: pytest tests/unit/ -v --tb=short
+
+  integration-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dexora
+          POSTGRES_PASSWORD: dexora
+          POSTGRES_DB: dexora
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dexora"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - run: pip install .[dev]
+      - name: Run migrations
+        run: python migrations/migrate.py "$DATABASE_URL"
+      - name: Run integration tests
+        run: pytest tests/integration/ -v --tb=short
+
+  coverage:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dexora
+          POSTGRES_PASSWORD: dexora
+          POSTGRES_DB: dexora
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dexora"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - run: pip install .[dev]
+      - name: Run migrations
+        run: python migrations/migrate.py "$DATABASE_URL"
+      - name: Coverage report
+        run: pytest tests/ -v --cov=dexora --cov-report=term-missing --cov-fail-under=80
+
+  docker-build:
+    if: github.ref == 'refs/heads/main'
+    needs: [lint, typecheck, unit-tests, integration-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build -t dexora:${{ github.sha }} .
+      - name: Verify image size
+        run: |
+          SIZE=$(docker image inspect dexora:${{ github.sha }} --format='{{.Size}}')
+          SIZE_MB=$((SIZE / 1048576))
+          echo "Image size: ${SIZE_MB}MB"
+          if [ "$SIZE_MB" -gt 200 ]; then
+            echo "::warning::Image size ${SIZE_MB}MB exceeds 200MB target"
+          fi
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: [docker-build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Railway deploy
+        run: |
+          if [ -n "${{ secrets.RAILWAY_DEPLOY_HOOK }}" ]; then
+            curl -s "${{ secrets.RAILWAY_DEPLOY_HOOK }}"
+            echo "Railway deploy triggered"
+          else
+            echo "No RAILWAY_DEPLOY_HOOK set, skipping deploy"
+          fi
+
+  stress:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_stress
+    runs-on: ubuntu-latest
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - run: pip install .[dev]
+      - name: Start services
+        run: docker compose -f docker-compose.test.yml up -d --wait
+      - name: Run migrations
+        run: python migrations/migrate.py "$DATABASE_URL"
+      - name: Start API server
+        run: |
+          uvicorn dexora.server.main:create_app --factory --host 0.0.0.0 --port 8000 &
+          sleep 3
+          curl -sf http://localhost:8000/api/v1/health
+      - name: Locust load test (baseline)
+        run: |
+          python -m locust -f tests/load/locustfile.py \
+            --headless --users=50 --spawn-rate=10 --run-time=2m \
+            --host=http://localhost:8000 --only-summary
+      - name: Synthetic agent evaluation
+        run: python tests/synthetic/harness.py --agents all --runs 20
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stress-results
+          path: |
+            tests/synthetic/results.json
+            tests/synthetic/report.md
+            tests/load/results/
+      - name: Stop services
+        if: always()
+        run: docker compose -f docker-compose.test.yml down
