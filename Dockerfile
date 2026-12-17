@@ -1,5 +1,5 @@
 # Stage 1: Builder — install deps into venv
-FROM python:3.11-slim AS builder
+FROM python:3.15-slim AS builder
 
 WORKDIR /build
 
@@ -11,7 +11,7 @@ COPY dexora/ ./dexora/
 RUN pip install --no-cache-dir .
 
 # Stage 2: Runtime — copy venv + app, non-root user
-FROM python:3.11-slim AS runtime
+FROM python:3.15-slim AS runtime
 
 RUN groupadd -r dexora && useradd -r -g dexora -u 1000 dexora
 
