@@ -33,6 +33,8 @@ The run sends every question, document and answer to `JUDGE_API_URL`, using the 
 
 Each finished item is saved to `<out>.items.jsonl`. Run the same command again to continue after a stop or to retry failed items. Saved items are ignored when the judge model, URL or detector code changes. The run waits when the server sends a rate limit, and stops if the wait is longer than five minutes.
 
+On 30 December 2026 the [Groq limits page](https://console.groq.com/docs/rate-limits) listed 100 requests and 200,000 tokens a day for `openai/gpt-oss-120b`. Every item takes at least one request, so spread a large run over several days, or use another OpenAI-compatible endpoint.
+
 ## Reading the results
 
 - **Risk score:** `1 - (supported + 0.5 * unverified) / total claims`. An answer without claims has risk 0.

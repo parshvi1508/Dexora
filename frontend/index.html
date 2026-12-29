@@ -11,9 +11,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/theme.css?v=4">
-  <link rel="stylesheet" href="css/components.css?v=4">
-  <link rel="stylesheet" href="css/views.css?v=4">
+  <link rel="stylesheet" href="css/theme.css?v=5">
+  <link rel="stylesheet" href="css/components.css?v=5">
+  <link rel="stylesheet" href="css/views.css?v=5">
 </head>
 <body class="locked">
   <div id="app">
@@ -30,6 +30,7 @@
       </div>
       <div class="nav-links">
         <a href="#/" class="nav-link" data-view="checks"><span class="nav-link-icon" aria-hidden="true">◈</span> Checks</a>
+        <a href="#/try" class="nav-link" data-view="try"><span class="nav-link-icon" aria-hidden="true">◇</span> Try</a>
         <a href="#/traces" class="nav-link" data-view="traces"><span class="nav-link-icon" aria-hidden="true">⬡</span> Traces</a>
         <a href="#/health" class="nav-link" data-view="health"><span class="nav-link-icon" aria-hidden="true">◎</span> Health</a>
       </div>
@@ -102,6 +103,26 @@
           <div class="pagination">
             <button id="btn-more-checks" type="button" class="btn btn-secondary hidden">Load more</button>
           </div>
+        </div>
+      </section>
+
+      <section id="view-try" class="view">
+        <div class="view-body">
+          <h1 class="view-title" tabindex="-1">Try a check</h1>
+          <p class="empty-hint">Paste the answer of any chatbot and the text it should be based on. The judge configured on this server reads both.</p>
+          <form id="try-form" class="try-form glass-panel">
+            <label for="try-question">Question (optional)</label>
+            <input type="text" id="try-question" class="input-field" maxlength="32000" autocomplete="off">
+            <label for="try-documents">Documents (put a line with --- between two documents)</label>
+            <textarea id="try-documents" class="input-field" rows="8" maxlength="200000" required></textarea>
+            <label for="try-answer">Answer to check</label>
+            <textarea id="try-answer" class="input-field" rows="4" maxlength="32000" required></textarea>
+            <div class="try-actions">
+              <button id="try-submit" type="submit" class="btn btn-primary">Check answer</button>
+              <button id="try-example" type="button" class="btn btn-ghost">Fill in an example</button>
+            </div>
+          </form>
+          <div id="try-result" aria-live="polite"></div>
         </div>
       </section>
 
