@@ -152,7 +152,7 @@ function checkRow(check) {
       (check.status === 'error' || check.status === 'skipped') && check.error ? check.error : check.answer || 'No answer recorded')));
 }
 
-function enableJudgeSteps() {
+export function enableJudgeSteps() {
   return [
     IS_LOCAL
       ? h('p', {}, 'To turn it on, set these in ', h('code', {}, '.env'), ' and run ', h('code', {}, 'docker compose up -d'), ':')
@@ -181,6 +181,7 @@ function emptyState() {
       }, 'Clear filters'));
   }
   return h('div', { class: 'onboarding' },
+    h('p', {}, 'No app yet? ', h('a', { href: '#/try' }, 'Paste an answer and its documents'), ' to see what a check does.'),
     h('h2', {}, 'Send your first trace'),
     h('p', {}, 'Checks appear here once a trace has retrieved documents and an answer.'),
     h('ol', {},
@@ -322,7 +323,6 @@ function renderSummary(check, rerun) {
 
 function renderFull(check, rerun) {
   const documents = Array.isArray(check.documents) ? check.documents : [];
-  const claims = claimsOf(check);
   const completed = check.status === 'completed';
   const verdict = completed ? pick(VERDICTS, check.verdict, null) : null;
 
@@ -343,14 +343,21 @@ function renderFull(check, rerun) {
     h('div', { class: 'qa-grid' },
       textPanel('Question', check.question, 'No question recorded.'),
       textPanel('Answer', check.answer, 'No answer recorded.')),
-    claims.length > 0 && h('section', { class: 'claims' },
-      h('h2', {}, 'Claims'),
-      h('ol', { class: 'claim-list' }, claims.map((claim) => h('li', {}, claimCard(claim, documents))))),
+    claimList(check),
     documents.length > 0 && h('section', { class: 'documents' },
       h('h2', {}, `Retrieved documents (${documents.length})`),
       documents.map((doc, i) => h('details', { class: 'glass-panel document' },
         h('summary', {}, documentName(doc, i)),
         h('div', { class: 'document-text' }, contentOf(doc) || 'This document is empty.')))));
+}
+
+/** The claims of a finished check, each next to its evidence. Null when there are none. */
+export function claimList(check) {
+  const claims = claimsOf(check);
+  const documents = Array.isArray(check.documents) ? check.documents : [];
+  return claims.length > 0 && h('section', { class: 'claims' },
+    h('h2', {}, 'Claims'),
+    h('ol', { class: 'claim-list' }, claims.map((claim) => h('li', {}, claimCard(claim, documents)))));
 }
 
 function textPanel(title, text, fallback) {
@@ -404,7 +411,7 @@ function evidence(claim, documents) {
   return [
     h('p', { class: 'evidence-label' }, documentName(doc, claim.doc_index)),
     box,
-    !range && quoteBlock('Quote given by the judge, not found in this document'),
+    !range && quoteBlock(claim.verdict === 'supported' ? 'Quote given by the judge' : 'Quote given by the judge, not found in this document'),
   ];
 }
 

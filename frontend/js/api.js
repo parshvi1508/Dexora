@@ -81,6 +81,9 @@ export const listChecks = ({ cursor, limit = 20, verdict, status, agentName } = 
 export const getCheck = (traceId) => request(`/traces/${id(traceId)}/check`);
 export const runCheck = (traceId) => request(`/traces/${id(traceId)}/check`, { method: 'POST' });
 
+/** Checks an answer right away. The server stores nothing. */
+export const checkNow = (body) => request('/check', { method: 'POST', body: JSON.stringify(body) });
+
 export const listTraces = ({ cursor, limit = 20, agentName } = {}) =>
   request(`/traces${query({ cursor, limit, agent_name: agentName })}`);
 export const getTrace = (traceId) => request(`/traces/${id(traceId)}`);

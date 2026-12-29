@@ -42,3 +42,4 @@ notebooks/exported_traces.json
 *~
 Thumbs.db
 .DS_Store
+evals/data/

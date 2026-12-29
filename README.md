@@ -84,7 +84,7 @@ In `.env`, set `JUDGE_ENABLED=true` and one of these:
 docker compose up -d --build
 ```
 
-Open http://localhost:8000 and enter your `DEXORA_ADMIN_KEY`.
+Open http://localhost:8000 and enter your `DEXORA_ADMIN_KEY`. If the judge is on, the **Try** page checks any answer you paste, before you connect an app.
 
 **5. Create a key for your app**
 

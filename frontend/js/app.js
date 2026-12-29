@@ -5,6 +5,7 @@ import { initParticles, toast } from './components.js';
 import { byId, num, show } from './dom.js';
 import { loadHealth } from './health.js';
 import { getCurrentView, handleRoute, leavePage, register } from './router.js';
+import { resetTry } from './try.js';
 import { loadTraceDetail, loadTraces, refreshTraces, resetTraces, setTraceAgent } from './traces.js';
 
 const KEY_FORMAT = /^dxr_[\x21-\x7e]+$/;
@@ -16,6 +17,7 @@ const REFUSED = {
 // ── Routes ──
 register('#/', 'view-checks', 'checks', () => { loadChecks(); updateHeroStats(); });
 register('#/checks/:id', 'view-check', 'checks', (p) => loadCheckDetail(p.id));
+register('#/try', 'view-try', 'try', () => {});
 register('#/traces', 'view-traces', 'traces', () => loadTraces());
 register('#/traces/:id', 'view-detail', 'traces', (p) => loadTraceDetail(p.id));
 register('#/attribution/:id', 'view-attribution', 'traces', (p) => loadAttribution(p.id));
@@ -28,7 +30,7 @@ function lock(message = '') {
   api.disconnectWs();
   leavePage();
   // Leave nothing readable behind for the next person at this browser.
-  [resetChecks, resetTraces, resetAttribution].forEach((reset) => reset());
+  [resetChecks, resetTraces, resetAttribution, resetTry].forEach((reset) => reset());
   for (const id of ['filter-check-agent', 'filter-trace-agent']) byId(id).value = '';
   document.querySelectorAll('dialog').forEach((d) => d.close());
   document.body.classList.add('locked');

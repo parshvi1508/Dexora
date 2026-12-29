@@ -4,7 +4,7 @@
 AI engineer turning Dexora from "visualizer" into "detector + gate". This spec is the product.
 
 ## Goal
-Ship two features that no obs tool ships today, both free-tier:
+Ship two features, both free-tier. Neither is unique: Phoenix has a faithfulness evaluator and Langfuse has a GitHub Action for experiments. What differs is the evidence per claim, checked in code, and a server that needs only Postgres.
 1. **Real-time RAG hallucination detector** — fires webhook before user sees bad answer.
 2. **Dexora CI Gate GitHub Action** — fails PR when attribution shifts or hallucination AUROC drops on eval set.
 
