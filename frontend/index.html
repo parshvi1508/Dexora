@@ -48,8 +48,7 @@
         <label for="key-input">Admin key</label>
         <input type="password" id="key-input" class="input-field" placeholder="dxr_..." autocomplete="off" spellcheck="false" required>
         <button id="key-submit" class="btn btn-primary" type="submit">Connect</button>
-        <p class="key-hint">This is <code>DEXORA_ADMIN_KEY</code> from your <code>.env</code> file. To make another one:</p>
-        <pre tabindex="0"><code>docker compose exec api python -m dexora.server.cli create-key --scope admin --name me</code></pre>
+        <p class="key-hint">This is the <code>DEXORA_ADMIN_KEY</code> you set for this server: in <code>.env</code>, or in your host's environment settings.</p>
         <p class="key-hint">The key stays in this tab and is removed when you close it.</p>
       </form>
     </section>

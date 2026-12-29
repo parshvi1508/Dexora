@@ -13,6 +13,7 @@ import dexora
 from dexora import cli
 from dexora.server import checks
 from dexora.server.core.config import Settings, settings
+from dexora.server.core.dsn import asyncpg_dsn
 from dexora.server.core.redis import RedisClient
 
 
@@ -170,3 +171,18 @@ async def test_neon_pooler_urls(monkeypatch) -> None:
     with pytest.raises(Stop):
         await run_migrations(pooled)
     assert seen["url"] == "postgresql://u:p@ep-x-1.ap-southeast-1.aws.neon.tech/neondb"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (
+            "postgresql://u:p%40s@h.neon.tech/db?sslmode=require&channel_binding=require",
+            "postgresql://u:p%40s@h.neon.tech/db?sslmode=require",
+        ),
+        ("postgresql://u:p@h/db?channel_binding=require", "postgresql://u:p@h/db"),
+        ("postgresql://u:p@h:5432/db\n", "postgresql://u:p@h:5432/db"),
+    ],
+)
+def test_neon_url_is_made_safe_for_asyncpg(url: str, expected: str) -> None:
+    assert asyncpg_dsn(url) == expected

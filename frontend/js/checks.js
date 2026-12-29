@@ -32,6 +32,8 @@ const FILTERS = [
   { key: 'skipped', label: 'Skipped', query: { status: 'skipped' } },
 ];
 const LIST_POLL_MS = 10000;
+// The Docker commands only make sense where the server runs on this machine.
+const IS_LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 
 const isActive = (check) => check.status === 'pending' || check.status === 'running';
 
@@ -152,7 +154,9 @@ function checkRow(check) {
 
 function enableJudgeSteps() {
   return [
-    h('p', {}, 'To turn it on, set these in ', h('code', {}, '.env'), ' and run ', h('code', {}, 'docker compose up -d'), ':'),
+    IS_LOCAL
+      ? h('p', {}, 'To turn it on, set these in ', h('code', {}, '.env'), ' and run ', h('code', {}, 'docker compose up -d'), ':')
+      : h('p', {}, 'To turn it on, set these in your host\'s environment settings and restart the service:'),
     codeBlock('JUDGE_ENABLED=true\nJUDGE_API_URL=https://api.groq.com/openai/v1/chat/completions\nJUDGE_MODEL=openai/gpt-oss-120b\nJUDGE_API_KEY=your-key'),
     h('p', {},
       h('strong', {}, 'This sends the question, the retrieved documents and the answer to JUDGE_API_URL. '),
@@ -180,17 +184,20 @@ function emptyState() {
     h('h2', {}, 'Send your first trace'),
     h('p', {}, 'Checks appear here once a trace has retrieved documents and an answer.'),
     h('ol', {},
-      h('li', {}, h('p', {}, 'Create an ingest key (run this where Dexora runs):'),
-        codeBlock('docker compose exec api python -m dexora.server.cli create-key --scope ingest --name myapp')),
+      IS_LOCAL
+        ? h('li', {}, h('p', {}, 'Create an ingest key (run this where Dexora runs):'),
+          codeBlock('docker compose exec api python -m dexora.server.cli create-key --scope ingest --name myapp'))
+        : h('li', {}, h('p', {}, 'Create an ingest key. Run this on your machine, with ', h('code', {}, 'DATABASE_URL'), ' set to this server\'s database:'),
+          codeBlock('pip install "dexora[server]"\ndexora create-key --scope ingest --name myapp')),
       h('li', {}, h('p', {}, 'Install the SDK in your app:'),
-        codeBlock('pip install "dexora @ git+https://github.com/parshvi1508/Dexora.git"')),
+        codeBlock('pip install dexora')),
       h('li', {}, h('p', {}, 'Send a question, its documents and the answer:'),
         codeBlock(firstTraceSnippet()))),
     h('p', { class: 'empty-hint' }, 'Already sent one? Look under ', h('a', { href: '#/traces' }, 'Traces'), '.'));
 }
 
 function firstTraceSnippet() {
-  return `from dexora.sdk import init, log_rag
+  return `from dexora import init, log_rag
 
 init(
     endpoint="${api.API_ORIGIN}",

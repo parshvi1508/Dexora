@@ -136,9 +136,21 @@ jobs:
         run: pytest tests/ -v --cov=dexora --cov-report=term-missing --cov-fail-under=80
 
   docker-build:
-    if: github.ref == 'refs/heads/master'
-    needs: [lint, typecheck, unit-tests, integration-tests]
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dexora
+          POSTGRES_PASSWORD: dexora
+          POSTGRES_DB: dexora_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dexora -d dexora_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - name: Build Docker image
@@ -151,11 +163,27 @@ jobs:
           if [ "$SIZE_MB" -gt 200 ]; then
             echo "::warning::Image size ${SIZE_MB}MB exceeds 200MB target"
           fi
+      # The way a free host runs it: no Redis, and a URL as Neon writes it.
+      - name: Start the container and use it
+        run: |
+          docker run -d --name dexora --network host \
+            -e DATABASE_URL="$DATABASE_URL?sslmode=prefer&channel_binding=require" \
+            -e REDIS_URL= -e DEXORA_ADMIN_KEY=dxr_ci_only_not_a_secret \
+            dexora:${{ github.sha }}
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://localhost:7860/api/v1/live
+          curl -fsS http://localhost:7860/api/v1/health | grep '"healthy"'
+          curl -fsS -H "X-API-Key: dxr_ci_only_not_a_secret" http://localhost:7860/api/v1/checks
+          curl -fsS http://localhost:7860/ | grep -q key-form
+          curl -fsS -o /dev/null http://localhost:7860/assets/web/AETHERIA4.webp
+          docker exec dexora dexora create-key --scope ingest --name ci > /dev/null
+      - name: Container log
+        if: always()
+        run: docker logs dexora
 
   # Manual only: a push never deploys.
   deploy:
     if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/master'
-    needs: [docker-build]
+    needs: [lint, typecheck, unit-tests, integration-tests, docker-build]
     runs-on: ubuntu-latest
     steps:
       - name: Trigger Railway deploy
