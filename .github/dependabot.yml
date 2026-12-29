@@ -1,25 +1,27 @@
 version: 2
+# One pull request per ecosystem and month, instead of one per package.
 updates:
   - package-ecosystem: pip
     directory: /
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
-    labels:
-      - dependencies
-      - security
-
-  - package-ecosystem: docker
-    directory: /
-    schedule:
-      interval: weekly
-    labels:
-      - dependencies
-      - security
+      interval: monthly
+    groups:
+      python:
+        patterns: ["*"]
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-    labels:
-      - dependencies
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    ignore:
+      # Tests and type checks run on this Python version. Change them together.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

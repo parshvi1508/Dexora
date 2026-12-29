@@ -32,7 +32,6 @@ notebooks/exported_traces.json
 render.yaml
 railway.json
 evals
-demo
 # Not used by the UI
 assets/*.png
 assets/*.jpg

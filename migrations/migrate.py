@@ -1,12 +1,12 @@
 """Simple SQL migration runner. Applies .sql files in sorted order."""
 
 import asyncio
-import os
 import sys
 from pathlib import Path
 
 import asyncpg
 
+from dexora.server.core.config import settings
 from dexora.server.core.dsn import asyncpg_dsn
 
 MIGRATIONS_DIR = Path(__file__).parent
@@ -58,9 +58,5 @@ async def run_migrations(database_url: str) -> None:
 
 
 if __name__ == "__main__":
-    url = (
-        sys.argv[1]
-        if len(sys.argv) > 1
-        else os.environ.get("DATABASE_URL", "postgresql://dexora:dexora@localhost:5432/dexora")
-    )
-    asyncio.run(run_migrations(url))
+    # The same settings as the server, so a DATABASE_URL in .env counts here too.
+    asyncio.run(run_migrations(sys.argv[1] if len(sys.argv) > 1 else settings.database_url))

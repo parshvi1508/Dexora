@@ -1,5 +1,7 @@
 # 10 — End-to-End Demo Pipeline
 
+> **Superseded on 2026-12-29.** The `demo/` folder was removed: it showed attribution and drift, which are not part of v1. The README quickstart is the demo.
+
 ## Role
 Integration engineer proving Dexora works as a complete system. No simulations. Real agent → real traces → real attribution → real drift detection.
 
