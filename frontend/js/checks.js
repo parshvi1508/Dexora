@@ -7,7 +7,7 @@ import { getCurrentView, stillHere } from './router.js';
 const VERDICTS = {
   supported: { label: 'Supported', cls: 'badge-success', help: 'Every claim has a quote that was found in the retrieved documents.' },
   unsupported: { label: 'Unsupported', cls: 'badge-error', help: 'At least one claim is contradicted by the retrieved documents or is not in them.' },
-  unverified: { label: 'Unverified', cls: 'badge-warning', help: 'The judge said the claims are supported, but at least one quote it gave could not be found in the documents.' },
+  unverified: { label: 'Unverified', cls: 'badge-warning', help: 'At least one claim could not be confirmed: its quote is not in the documents or shows a different number, the judge skipped it, or the documents were cut.' },
   no_claims: { label: 'No claims', cls: 'badge-muted', help: 'The answer makes no factual claims, for example because it declined to answer. There was nothing to check.' },
 };
 const STATUSES = {
@@ -17,7 +17,7 @@ const STATUSES = {
   skipped: { label: 'Skipped', cls: 'badge-muted' },
 };
 const CLAIM_HELP = {
-  unverified: 'Not confirmed: the judge said a document supports this, but the quote it gave is not in that document. Read the document before you rely on this claim.',
+  unverified: 'Not confirmed. Read the documents before you rely on this claim.',
   unsupported: 'The documents contradict this claim or do not contain it.',
 };
 // Counter tile -> list filter.
@@ -372,7 +372,7 @@ function claimCard(claim, documents) {
       h('span', { class: `badge ${known ? known.cls : 'badge-muted'}` }, known ? known.label : claim.verdict || 'unknown'),
       h('p', { class: 'claim-text wrap' }, claim.text),
       h('p', { class: 'claim-help' }, pick(CLAIM_HELP, claim.verdict, null)),
-      claim.reason && h('p', { class: 'claim-reason wrap' }, h('strong', {}, 'Judge: '), claim.reason)),
+      claim.reason && h('p', { class: 'claim-reason wrap' }, !claim.reason.startsWith?.('[Dexora:') && h('strong', {}, 'Judge: '), claim.reason)),
     h('div', { class: 'claim-evidence' }, evidence(claim, documents)));
 }
 

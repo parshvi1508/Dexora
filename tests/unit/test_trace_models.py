@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 
+from dexora.server.core.jsonsafe import clean_json
 from dexora.server.models.trace import SpanCreate, TraceIngest
 
 
@@ -39,3 +40,8 @@ class TestSpanCreate:
         assert span.ended_at is None
         assert span.input_data is None
         assert span.tokens_used is None
+
+
+def test_half_an_emoji_does_not_break_storage() -> None:
+    cleaned = clean_json({"k\ud83d": ["cut \ud83d", "whole \U0001f600"]})
+    assert cleaned == {"k?": ["cut ?", "whole \U0001f600"]}

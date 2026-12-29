@@ -143,3 +143,16 @@ class TestRouterStress:
         text = "word " * 5000
         result = self.classifier.classify(text)
         assert result.score >= 2
+
+
+def test_no_input_freezes_the_classifier() -> None:
+    """It runs on the event loop: 1,600 spaces after SELECT once blocked the server for 13 s."""
+    import time
+
+    clf = ComplexityClassifier(detailed=True)
+    started = time.perf_counter()
+    for text in ("SELECT" + " " * 4090, "SELECT " * 585, "a" * 4096, "a." * 2048, "first " * 680):
+        clf.classify(text)
+    assert time.perf_counter() - started < 2
+    for text in ("SELECT id FROM users", "select  a,\tb  from t", "call client.send(x)"):
+        assert clf.classify(text).features["code_presence"] > 0

@@ -334,6 +334,7 @@ _NO_FACTS = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 MAX_FACTLESS_WORDS = 12
+_SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
 def _claims_list(data: dict) -> list[dict]:
@@ -352,7 +353,7 @@ def _parse_extract(data: dict, answer: str) -> list[dict]:
         raise _BadOutputError("judge reply has a claim without text")
     if not claims:
         # An empty list would score 1.0, so do not take the judge's word for it.
-        sentences = re.split(r"(?<=[.!?])\s+|\n+", answer.translate(_CHARS))
+        sentences = _SENTENCES.split(answer.translate(_CHARS))
         rest = " ".join(s for s in sentences if not _NO_FACTS.search(s))
         if len(rest.split()) > MAX_FACTLESS_WORDS or re.search(r"\d", rest):
             raise _BadOutputError("judge found no claims in an answer that states facts")
@@ -477,6 +478,76 @@ def _integer(value: object) -> int | None:
     return value if type(value) is int else None
 
 
+# --- Numbers ---
+
+_DIGITS = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?")
+_UNITS = (
+    "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen"
+    " sixteen seventeen eighteen nineteen"
+).split()
+_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+_WORD_VALUES = {w: float(i) for i, w in enumerate(_UNITS, 1)} | {
+    w: float(i * 10) for i, w in enumerate(_TENS, 2)
+}
+_NUMBER_WORDS = re.compile(
+    rf"\b(?:({'|'.join(_TENS)})[- ]({'|'.join(_UNITS[:9])})|({'|'.join(_WORD_VALUES)}))\b"
+)
+_CJK_NUMERALS = re.compile("[一二三四五六七八九十百千万萬億亿〇]")
+_LIST_MARKERS = re.compile(r"^\s*(?:[-*+\u2022]\s+|#+\s+|\d+[.)]\s+)+", re.MULTILINE)
+_CITATIONS = re.compile(r"\[\d+(?:\s*[,-]\s*\d+)*\]")
+
+
+def _digits(text: str) -> set[float]:
+    return {float(n.replace(",", "")) for n in _DIGITS.findall(text)}
+
+
+def _words(text: str) -> set[float]:
+    return {
+        _WORD_VALUES[tens] + _WORD_VALUES[unit] if tens else _WORD_VALUES[single]
+        for tens, unit, single in _NUMBER_WORDS.findall(text)
+    }
+
+
+def _numbers(text: str) -> set[float]:
+    return _digits(text) | _words(text)
+
+
+def _numbers_differ(claim: str, quote: str, document: str) -> bool:
+    """Whether the claim states a number that its evidence does not.
+
+    The quote is the shortest proof, so a number may also stand elsewhere in the document. It may
+    not when the quote has numbers and none is the claim's: "60 days" against "30 days".
+    All arguments are normalised.
+    """
+    if _CJK_NUMERALS.search(quote):
+        return False  # not parsed, so there is nothing to compare
+    shown = _numbers(quote)
+    stated = _digits(claim)
+    if stated:
+        missing = stated - shown
+        if missing - _numbers(document):
+            return True
+        return bool(missing and shown) and not stated & shown
+    # Words such as "two" are often not a quantity, so only a clear clash counts.
+    stated = _words(claim) - {1.0}
+    return bool(stated - shown - _numbers(document)) and bool(shown - stated)
+
+
+def _skipped(answer: str, claims: list[Claim]) -> list[str]:
+    """Sentences of the answer with a number that no claim mentions: the judge left them out."""
+    covered = {n for c in claims for n in _numbers(_normalise(c.text))}
+    text = _CITATIONS.sub("", _LIST_MARKERS.sub("", answer.translate(_CHARS)))
+    return [
+        s.strip()
+        for s in _SENTENCES.split(text)
+        if _digits(_normalise(s)) - covered and not _NO_FACTS.search(s)
+    ]
+
+
+def _with_note(reason: str, note: str) -> str:
+    return f"{reason} [Dexora: {note}]".strip()
+
+
 def _judge_claim(text: str, item: dict, texts: list[str]) -> Claim:
     """Turn one judged item into a verdict that the documents back up."""
     quote = item.get("quote")
@@ -485,6 +556,11 @@ def _judge_claim(text: str, item: dict, texts: list[str]) -> Claim:
     if item["supported"]:
         verdict = "supported" if found is not None else "unverified"
         shown = quote if isinstance(quote, str) and quote.strip() else None
+        if found is not None and _numbers_differ(
+            _normalise(text), _normalise(str(quote)), texts[found]
+        ):
+            verdict = "unverified"
+            reason = _with_note(reason, "a number in this claim does not match the quoted text")
         return Claim(text, verdict, found, shown, reason)
     return Claim(text, "unsupported", found, quote if found is not None else None, reason)
 
@@ -526,6 +602,9 @@ async def check_faithfulness(
         client, _EXTRACT.format(code=code), user, lambda d: _parse_extract(d, answer)
     )
     claims = [_judge_claim(item["text"].strip(), item, texts) for item in items]
+    if claims:  # an empty list was already checked by _parse_extract
+        note = _with_note("", "the judge did not check this sentence")
+        claims += [Claim(s, "unverified", None, None, note) for s in _skipped(answer, claims)]
 
     for batch in batches[1:]:
         open_ids = [i for i, c in enumerate(claims) if c.verdict != "supported"]
@@ -541,6 +620,12 @@ async def check_faithfulness(
 
     if not claims:
         return CheckResult("no_claims", 1.0, [], settings.judge_model)
+    if any(isinstance(d, dict) and d.get("truncated") for d in documents):
+        # The missing evidence may be in the part that was cut, so its absence proves nothing.
+        for c in claims:
+            if c.verdict == "unsupported" and c.doc_index is None:
+                c.verdict = "unverified"
+                c.reason = _with_note(c.reason, "the documents were cut before they were stored")
     verdicts = [c.verdict for c in claims]
     verdict = next(v for v in ("unsupported", "unverified", "supported") if v in verdicts)
     return CheckResult(

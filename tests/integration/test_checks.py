@@ -274,3 +274,61 @@ async def test_retention_deletes_only_old(client: AsyncClient, judge, app) -> No
     assert await checks.apply_retention(app.state.db, app.state.blob, 30) == 1
     assert (await client.get(f"/api/v1/traces/{old}")).status_code == 404
     assert (await client.get(f"/api/v1/traces/{new}")).status_code == 200
+
+
+async def test_new_answer_replaces_the_verdict(client: AsyncClient, judge, step) -> None:
+    payload = rag_trace()
+
+    async def ingest() -> None:
+        assert (await client.post("/api/v1/traces/ingest", json=payload)).status_code == 201
+
+    await ingest()
+    assert await step() is True
+    await ingest()  # an SDK retry of the same content costs no second check
+    assert await step() is False
+    assert (await get(client, payload["id"]))["verdict"] == "unsupported"
+
+    payload["spans"][0]["output_data"]["response"] = "Refunds take 5 days."
+    await ingest()
+    waiting = await get(client, payload["id"])
+    assert (waiting["status"], waiting["verdict"]) == ("pending", None)
+    assert waiting["answer"] == "Refunds take 5 days."
+    assert await step() is True
+    assert judge.calls[-1][1] == "Refunds take 5 days."
+
+
+async def test_new_answer_while_the_old_one_is_checked(
+    client: AsyncClient, judge, step, monkeypatch
+) -> None:
+    payload = rag_trace()
+    await client.post("/api/v1/traces/ingest", json=payload)
+
+    async def slow_check(question, answer, documents, client_=None):
+        payload["spans"][0]["output_data"]["response"] = "Refunds take 5 days."
+        await client.post("/api/v1/traces/ingest", json=payload)
+        return judge.reply
+
+    monkeypatch.setattr(faithfulness, "check_faithfulness", slow_check)
+    await step()
+    current = await get(client, payload["id"])
+    assert (current["status"], current["verdict"]) == ("pending", None)
+
+
+async def test_new_answer_with_judge_off_drops_the_verdict(
+    client: AsyncClient, judge, step, monkeypatch
+) -> None:
+    payload = rag_trace()
+    await client.post("/api/v1/traces/ingest", json=payload)
+    await step()
+    monkeypatch.setattr(faithfulness, "judge_available", lambda: False)
+    payload["spans"][0]["output_data"]["response"] = "Refunds take 5 days."
+    await client.post("/api/v1/traces/ingest", json=payload)
+    assert (await client.get(f"/api/v1/traces/{payload['id']}/check")).status_code == 404
+
+
+async def test_cut_documents_are_marked(client: AsyncClient, judge, step) -> None:
+    payload = rag_trace()
+    payload["spans"][1]["metadata"] = {"truncated": True}
+    await client.post("/api/v1/traces/ingest", json=payload)
+    await step()
+    assert judge.calls[0][2] == [DOC | {"truncated": True}]

@@ -27,6 +27,7 @@ from fastapi.responses import JSONResponse
 from dexora.sdk.scrubber import PIIScrubber
 from dexora.server.api.checks import decode_cursor, encode_cursor
 from dexora.server.checks import (
+    DROP_STALE_SQL,
     ENQUEUE_SQL,
     PayloadUnavailable,
     delete_trace,
@@ -42,6 +43,7 @@ from dexora.server.core.redis import RedisClient
 from dexora.server.models.trace import (
     SpanCreate,
     SpanResponse,
+    SpanType,
     TraceDetail,
     TraceIngest,
     TraceListResponse,
@@ -149,11 +151,28 @@ def order_spans(spans: list[SpanCreate], known_parents: set[UUID]) -> list[SpanC
     return ordered
 
 
+def judge_input_hash(payload: TraceIngest) -> str | None:
+    """Hash of what a check reads from this request, or None when it holds nothing of it."""
+    spans = sorted(
+        (
+            [str(s.id), s.span_type, s.input_data, s.output_data]
+            for s in payload.spans
+            if s.span_type in (SpanType.RETRIEVAL, SpanType.LLM_CALL)
+        ),
+        key=lambda s: str(s[0]),
+    )
+    given = [payload.metadata.get("question"), payload.metadata.get("answer")]
+    if not spans and not any(given):
+        return None
+    return hashlib.sha256(orjson.dumps([given, spans], option=orjson.OPT_SORT_KEYS)).hexdigest()
+
+
 async def _store_trace(
     db: DatabasePool, blob: BlobStore, payload: TraceIngest, owner: UUID | None
 ) -> None:
     """Store trace, spans and check job together, or nothing at all."""
     span_ids = [s.id for s in payload.spans]
+    input_hash = judge_input_hash(payload)
     # Reject foreign traces before any payload is uploaded to blob storage.
     if await db.fetchval(
         "SELECT 1 FROM traces WHERE id=$1 AND owner_key_id IS DISTINCT FROM $2",
@@ -248,7 +267,9 @@ async def _store_trace(
                 args,
             )
         if payload.status == TraceStatus.COMPLETED and judge_ready():
-            await conn.execute(ENQUEUE_SQL, payload.id)
+            await conn.execute(ENQUEUE_SQL, payload.id, input_hash)
+        else:
+            await conn.execute(DROP_STALE_SQL, payload.id, input_hash)
     wake_workers()  # after the commit, or they would not see the job
 
 

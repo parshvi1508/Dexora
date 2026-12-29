@@ -29,11 +29,25 @@ ALERT_MAX_ATTEMPTS = 5
 
 Notify = Callable[[str, dict], Awaitable[None]]
 
+# $2 is a hash of what the judge reads, or NULL when the request carried none of it. Sending the
+# same content again changes nothing. New content starts over, also when a check is running: that
+# worker loses its lock, so it cannot store a verdict on the old answer.
 ENQUEUE_SQL = """
-    INSERT INTO hallucination_checks (trace_id)
-    SELECT $1::uuid WHERE EXISTS (
+    INSERT INTO hallucination_checks (trace_id, input_hash)
+    SELECT $1::uuid, $2::text WHERE EXISTS (
         SELECT 1 FROM spans WHERE trace_id = $1::uuid AND span_type = 'retrieval')
-    ON CONFLICT (trace_id) DO NOTHING"""
+    ON CONFLICT (trace_id) DO UPDATE SET
+        status='pending', verdict=NULL, faithfulness=NULL, claims='[]', question=NULL,
+        answer=NULL, error=NULL, judge_model=NULL, attempts=0, next_attempt_at=now(),
+        locked_at=NULL, completed_at=NULL, alert_status=NULL, alert_next_at=NULL,
+        input_hash=EXCLUDED.input_hash
+    WHERE EXCLUDED.input_hash IS NOT NULL
+      AND hallucination_checks.input_hash IS DISTINCT FROM EXCLUDED.input_hash"""
+
+# For content that will not be checked now: better no verdict than one about an older answer.
+DROP_STALE_SQL = """
+    DELETE FROM hallucination_checks
+    WHERE trace_id = $1::uuid AND $2::text IS NOT NULL AND input_hash IS DISTINCT FROM $2::text"""
 
 CLAIM_SQL = f"""
     UPDATE hallucination_checks
@@ -101,7 +115,10 @@ def extract_rag(metadata: dict, spans: list[dict]) -> tuple[str | None, str | No
     query = response = None
     for span in spans:
         if span["span_type"] == "retrieval":
-            documents.extend(_documents(span["output_data"]))
+            found = _documents(span["output_data"])
+            if (span.get("metadata") or {}).get("truncated"):  # set by the SDK
+                found = [{**d, "truncated": True} for d in found]
+            documents.extend(found)
             if query is None and isinstance(span["input_data"], dict):
                 query = _text(span["input_data"].get("query"))
         elif span["span_type"] == "llm_call" and isinstance(span["output_data"], dict):
@@ -114,7 +131,7 @@ async def load_rag(
 ) -> tuple[str | None, str | None, list[dict]]:
     meta = await db.fetchval("SELECT metadata FROM traces WHERE id=$1", trace_id)
     rows = await db.fetch(
-        """SELECT span_type, input_data, output_data, payload_url, payload_inline
+        """SELECT span_type, input_data, output_data, metadata, payload_url, payload_inline
            FROM spans WHERE trace_id=$1 AND span_type IN ('retrieval', 'llm_call')
            ORDER BY started_at, id""",
         trace_id,
@@ -128,7 +145,14 @@ async def load_rag(
             except Exception as exc:
                 raise PayloadUnavailable(f"stored payload unavailable: {exc}") from exc
             inp, out = data.get("input"), data.get("output")
-        spans.append({"span_type": r["span_type"], "input_data": inp, "output_data": out})
+        spans.append(
+            {
+                "span_type": r["span_type"],
+                "input_data": inp,
+                "output_data": out,
+                "metadata": loads(r["metadata"]),
+            }
+        )
     return extract_rag(loads(meta) or {}, spans)
 
 
