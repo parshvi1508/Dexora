@@ -150,3 +150,82 @@ class TestCustomPatterns:
         s = PIIScrubber(patterns=[])
         result = s.scrub_text("test@example.com stays")
         assert "test@example.com" in result
+
+
+class TestNumbersAreFacts:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Revenue was 1234567890 dollars.",
+            "Unix time 1735689600",
+            "Rows: 100 200 3000 400 500 6000",
+        ],
+    )
+    def test_plain_numbers_stay(self, text: str) -> None:
+        assert PIIScrubber().scrub_text(text) == text
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "(555) 123-4567",
+            "+91 98765 43210",
+            "+15551234567",
+            "Phone number: 5551234567",
+            "SSN 123-45-6789",
+        ],
+    )
+    def test_personal_numbers_go(self, text: str) -> None:
+        assert "[REDACTED]" in PIIScrubber().scrub_text(text)
+
+
+class TestCredentials:
+    @pytest.mark.parametrize(
+        ("text", "secret"),
+        [
+            ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghijk", "eyJzdWIi"),
+            ("Authorization: Bearer abcdef0123456789abcdef", "abcdef0123456789"),
+            ("id AKIAIOSFODNN7EXAMPLE", "AKIAIOS"),
+            ("postgres://bob:hunter2@db/x", "hunter2"),
+            ("-----BEGIN RSA PRIVATE KEY-----\nMIIEabc\n-----END RSA PRIVATE KEY-----", "MIIE"),
+        ],
+    )
+    def test_formats(self, text: str, secret: str) -> None:
+        assert secret not in PIIScrubber().scrub_text(text)
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "db_password",
+            "DB_PASSWORD",
+            "dbPassword",
+            "openai_api_key",
+            "x-api-key",
+            "client-secret",
+            "Cookie",
+        ],
+    )
+    @pytest.mark.parametrize("value", ["hunter2", 12345678, ["hunter2"]])
+    def test_key_endings(self, key: str, value: object) -> None:
+        assert "[REDACTED]" in str(PIIScrubber().scrub_dict({key: value})[key])
+
+    def test_ordinary_keys_stay(self) -> None:
+        data = {
+            "token": 15,
+            "max_tokens": 512,
+            "eos_token": "</s>",
+            "next_page_token": "abc",
+            "phone": "Pixel 9",
+            "password": {"type": "string"},  # a JSON schema
+            "has_password": True,
+        }
+        assert PIIScrubber().scrub_dict(data) == data
+
+    def test_phone_key(self) -> None:
+        assert PIIScrubber().scrub_dict({"phone": "5551234567"}) == {"phone": "[REDACTED]"}
+
+    def test_new_patterns_are_not_quadratic(self) -> None:
+        started = time.perf_counter()
+        for text in ("eyJ-" * 50_000, "://" * 60_000, "+1 " * 60_000, "bearer " * 30_000,
+                     "-----BEGIN PRIVATE KEY-----" * 7_000, "call " * 40_000):  # fmt: skip
+            PIIScrubber().scrub_text(text)
+        assert time.perf_counter() - started < 5

@@ -39,7 +39,7 @@ async def check_faithfulness(question: str, answer: str, documents: list[dict], 
 def judge_available() -> bool
 async def close_judge() -> None
 ```
-- Claim verdicts: `supported` (quote found in the cited document), `unsupported` (documents contradict it or do not contain it), `unverified` (judge said supported but its quote is not in the documents).
+- Claim verdicts: `supported` (quote found in the cited document), `unsupported` (documents contradict it or do not contain it), `unverified` (not confirmed: the quote is not in the documents or shows a different number, the judge skipped a sentence with a number, or no evidence was found in documents the SDK had cut).
 - Result verdict: `unsupported` if any claim is unsupported, else `unverified` if any is unverified, else `supported`. An answer with no factual claims (a refusal) is `no_claims` with faithfulness 1.0.
 - faithfulness = supported / total claims.
 - Any judge failure raises `JudgeError`. Never return a made-up score.

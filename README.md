@@ -8,11 +8,12 @@ You run it on your own machine or server. Your app sends each question, the docu
 |---|---|
 | Supported | The judge gave a quote, and Dexora found that quote in the cited document |
 | Unsupported | The documents contradict the claim or do not contain it |
-| Unverified | The judge said "supported", but its quote is not in the document |
+| Unverified | Not confirmed: the quote is not in the document or shows a different number, the judge skipped the sentence, or the document was cut |
 
 ## Limits
 
 - **Accuracy is not measured yet.** No public benchmark result exists. The judge is a language model and can be wrong. The test method is in [evals/README.md](https://github.com/parshvi1508/Dexora/blob/master/evals/README.md).
+- **Long documents are cut.** The SDK keeps the first 32,000 characters of each document and 200 documents per retrieval. A claim that is not found in cut documents is marked unverified, not unsupported.
 - **It does not block bad answers.** Checks run after the trace arrives, so your user may already have seen the answer.
 - **It checks against the documents, not the truth.** A wrong document can support a wrong claim.
 - **The judge receives the text.** When it is on, questions, documents and answers go to the URL you configure. It is off by default.

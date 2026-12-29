@@ -53,12 +53,12 @@ _CODE_INDICATORS = [
     r"function\s+\w+\(",
     r"import\s+\w+",
     r"const\s+\w+\s*=",
-    r"SELECT\s+.*\s+FROM\b",
+    r"SELECT\s.*\sFROM\b",  # one \s each: "\s+.*\s+" takes cubic time on a run of spaces
     r"\bfor\s+\w+\s+in\b",
     r"->",
     r"=>",
     r"\{\s*\}",
-    r"\w+\.\w+\(",
+    r"\w\.\w+\(",
 ]
 
 _MULTI_HOP = [

@@ -8,6 +8,7 @@ import re
 import httpx
 import pytest
 
+from dexora.server.checks import extract_rag
 from dexora.server.engines import faithfulness as ff
 from dexora.server.engines.faithfulness import JudgeError, check_faithfulness, judge_available
 
@@ -153,7 +154,8 @@ class TestQuotes:
         ],
     )
     async def test_found(self, quote, doc) -> None:
-        assert await verdict_of(quote, docs=[{"content": doc}]) == ("supported", 0)
+        text = "The policy says so."  # no number: only the search for the quote matters here
+        assert await verdict_of(quote, text, docs=[{"content": doc}]) == ("supported", 0)
 
     @pytest.mark.parametrize(
         "quote",
@@ -189,7 +191,8 @@ class TestQuotes:
     async def test_wrong_citation_is_corrected(self) -> None:
         quote = "330 metres tall and stands"
         for cited in (0, 99, -1, None, "1", True):
-            result = await check(Judge(reply([claim(quote=quote, doc=cited)])))
+            tower = claim("The tower is 330 metres tall.", quote=quote, doc=cited)
+            result = await check(Judge(reply([tower])))
             assert (result.claims[0].verdict, result.claims[0].doc_index) == ("supported", 1)
 
     async def test_cited_document_wins_over_an_earlier_copy(self) -> None:
@@ -453,3 +456,103 @@ class TestConfiguration:
         assert client.is_closed
         assert ff._shared_client() is not client
         await ff.close_judge()
+
+
+class TestNumbers:
+    """A real quote is no proof of a claim that states another number."""
+
+    @pytest.mark.parametrize(
+        ("text", "quote", "doc", "expected"),
+        [
+            (
+                "Refunds take 60 days.",
+                "Refunds take 30 days",
+                "Refunds take 30 days.",
+                "unverified",
+            ),
+            (
+                "Refunds take sixty days.",
+                "Refunds take 30 days",
+                "Refunds take 30 days.",
+                "unverified",
+            ),
+            # The claim's number is in the document, but about something else.
+            (
+                "Refunds take 60 days.",
+                "Refunds take 30 days",
+                "Refunds take 30 days. Trials last 60 days.",
+                "unverified",
+            ),
+            (
+                "Refunds take 14 days.",
+                "Refunds take fourteen days",
+                "Refunds take fourteen days.",
+                "supported",
+            ),
+            (
+                "It has 65 rooms.",
+                "with sixty-five guest rooms",
+                "A hotel with sixty-five guest rooms.",
+                "supported",
+            ),
+            (
+                "It costs $5000.",
+                "The price is 5,000.00 dollars",
+                "The price is 5,000.00 dollars.",
+                "supported",
+            ),
+            # Numerals the parser cannot read are not a mismatch.
+            ("退货期限为30天。", "退货期限为三十天", "我们的退货期限为三十天。", "supported"),
+            # The shortest quote leaves out the year, which the document has.
+            (
+                "In 2023, revenue was $5M.",
+                "revenue was $5M, up 10%",
+                "Results for 2023: revenue was $5M, up 10%.",
+                "supported",
+            ),
+            (
+                "The two founders met at university.",
+                "Ann and Bo met at university in 1998",
+                "The two founders Ann and Bo met at university in 1998.",
+                "supported",
+            ),
+        ],
+    )
+    async def test_claim_number_against_evidence(self, text, quote, doc, expected) -> None:
+        judge = Judge(reply([claim(text, quote=quote)]))
+        result = await check(judge, docs=[{"content": doc}], answer=text)
+        assert [c.verdict for c in result.claims] == [expected]
+        assert ("[Dexora:" in result.claims[0].reason) == (expected == "unverified")
+
+    async def test_sentence_the_judge_skipped(self) -> None:
+        answer = "Items can be returned within 30 days. Shipping costs 500 dollars."
+        good = claim(quote="return items within 30 days")
+        result = await check(Judge(reply([good])), answer=answer)
+        assert (result.verdict, result.faithfulness) == ("unverified", 0.5)
+        assert result.claims[1].text == "Shipping costs 500 dollars."
+
+    async def test_list_numbers_and_citations_are_not_facts(self) -> None:
+        answer = "1. Items can be returned within 30 days [2].\n2. You get a full refund [1, 3]."
+        good = claim(quote="return items within 30 days")
+        assert (await check(Judge(reply([good])), answer=answer)).verdict == "supported"
+
+
+class TestCutDocuments:
+    async def test_missing_evidence_is_not_unsupported(self) -> None:
+        cut = PARIS | {"truncated": True}
+        missing = claim("Shipping is free.", supported=False, doc=None)
+        wrong = claim("It is 90 metres tall.", False, 0, "The Eiffel Tower is 330 metres tall")
+        result = await check(
+            Judge(reply([missing, wrong])), docs=[cut], answer="Shipping is free."
+        )
+        assert [c.verdict for c in result.claims] == ["unverified", "unsupported"]
+
+    def test_flag_comes_from_the_retrieval_span(self) -> None:
+        span = {
+            "span_type": "retrieval",
+            "input_data": {"query": "q"},
+            "output_data": {"documents": [{"content": "d"}]},
+            "metadata": {"truncated": True},
+        }
+        assert extract_rag({}, [span])[2][0]["truncated"] is True
+        assert "truncated" not in extract_rag({}, [span | {"metadata": {}}])[2][0]
