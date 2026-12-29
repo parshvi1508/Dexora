@@ -7,7 +7,7 @@
 | Part | Required | Notes |
 |---|---|---|
 | Container from `Dockerfile` | yes | Applies database migrations, then serves the API and UI on `PORT` (7860 if unset) |
-| PostgreSQL 16 | yes | `DATABASE_URL` |
+| PostgreSQL 16 | yes | `DATABASE_URL`. A Neon connection string works as copied |
 | Redis | no | `REDIS_URL`. Set it to an empty value to run without. Only the cache is lost with a single instance |
 | HTTPS | yes | Keys are sent with every request |
 

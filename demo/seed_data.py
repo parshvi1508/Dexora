@@ -18,6 +18,8 @@ from datetime import UTC, datetime, timedelta
 import asyncpg
 import orjson
 
+from dexora.server.core.dsn import asyncpg_dsn
+
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger(__name__)
 
@@ -201,7 +203,7 @@ def _gen_baseline(traces: list[dict]) -> dict:
 
 
 async def seed(db_url: str) -> None:
-    conn = await asyncpg.connect(db_url)
+    conn = await asyncpg.connect(asyncpg_dsn(db_url))
     try:
         traces = [_gen_trace(i) for i in range(20)]
 
@@ -283,7 +285,7 @@ async def seed(db_url: str) -> None:
 
 
 async def clean(db_url: str) -> None:
-    conn = await asyncpg.connect(db_url)
+    conn = await asyncpg.connect(asyncpg_dsn(db_url))
     try:
         await conn.execute("DELETE FROM drift_baselines WHERE agent_name=$1", AGENT_NAME)
         await conn.execute("DELETE FROM drift_alerts WHERE agent_name=$1", AGENT_NAME)

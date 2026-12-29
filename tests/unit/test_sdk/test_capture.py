@@ -28,7 +28,7 @@ def sdk():
     client, emitter = fake_client()
 
     def sent() -> list[dict]:
-        assert client.flush_sync()
+        assert client.flush_sync(timeout=60)  # coverage tracing makes the largest trace slow
         for t in emitter.sent:
             assert len(orjson.dumps(t)) <= MAX_PAYLOAD_BYTES
             TraceIngest.model_validate(t)  # the server accepts it
