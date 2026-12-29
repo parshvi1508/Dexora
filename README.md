@@ -33,6 +33,16 @@ This is the SDK (Python 3.11 or later, two dependencies). It sends traces to a D
 | `dexora[langchain]` | LangChain callback handler |
 | `dexora[server]` | The `dexora` command, which manages API keys |
 
+## Where to run the server
+
+| You want | Do this |
+|---|---|
+| A public URL, free | [Render and Neon](https://github.com/parshvi1508/Dexora/blob/master/DEPLOYMENT.md#free-setup-render-and-neon). Nothing runs on your machine |
+| Your machine, with Docker | [Quickstart](#quickstart) |
+| Your machine, without Docker | [Without Docker](#without-docker) |
+
+The server serves both the API and the web page, so there is one thing to deploy. Postgres is required. Redis is optional.
+
 ## Quickstart
 
 You need Docker with Compose, and Python 3.11 or later for the SDK.
@@ -103,6 +113,43 @@ log_rag(
 
 The trace appears in the UI. If the judge is on, its check follows. The claim about shipping costs is not in the document, so it should be marked unsupported.
 
+**7. Try wrong answers**
+
+Send these with the same question and document:
+
+| Answer | Expected |
+|---|---|
+| `Refunds are paid within 14 days.` | Supported |
+| `Refunds are paid within 60 days.` | Unsupported |
+
+## Without Docker
+
+You need Python 3.11 or later and a Postgres database, for example a free one from [Neon](https://neon.tech).
+
+**1.** Clone the repository as above and put these in `.env`. The last two turn on the judge.
+
+```bash
+DATABASE_URL=postgresql://...   # as copied from Neon
+REDIS_URL=                      # empty: not needed
+DEXORA_ADMIN_KEY=dxr_...        # python -c "import secrets; print('dxr_' + secrets.token_urlsafe(32))"
+JUDGE_ENABLED=true
+JUDGE_API_KEY=...               # a Groq key
+```
+
+**2.** Install, create the tables and start:
+
+```bash
+pip install ".[server]"
+python migrations/migrate.py
+uvicorn dexora.server.main:create_app --factory --port 8000
+```
+
+**3.** In a second terminal, in the same folder, create a key for your app. Then continue with step 6 of the quickstart.
+
+```bash
+dexora create-key --scope ingest --name myapp
+```
+
 ## Use it in your app
 
 ### LangChain
@@ -163,6 +210,8 @@ Set these in `.env`, then run `docker compose up -d` again. [.env.example](https
 ## Problems
 
 - **`Set POSTGRES_PASSWORD in .env`**: a required secret is empty. See step 2.
+- **Your Neon or Upstash URL is ignored**: Docker Compose always uses its own Postgres and Redis, whatever `DATABASE_URL` and `REDIS_URL` say. Run it [without Docker](#without-docker), or on Render.
+- **Checks stay on "Waiting"**: free judge plans limit requests per minute. Dexora waits and tries again, five times by default.
 - **`password authentication failed`**: Postgres keeps the password from its first start. Put the old one back. If you do not need the stored data, `docker compose down -v` deletes the database so it can start fresh.
 - **Something else**: run `docker compose logs api`, or open http://localhost:8000/api/v1/health.
 
@@ -182,7 +231,3 @@ pytest tests/integration
 The API reference is at http://localhost:8000/docs while the server runs. Design decisions are in `decisions-tradeoffs/`.
 
 To run Dexora on a server, see [DEPLOYMENT.md](https://github.com/parshvi1508/Dexora/blob/master/DEPLOYMENT.md).
-
-## License
-
-[MIT](https://github.com/parshvi1508/Dexora/blob/master/LICENSE)
