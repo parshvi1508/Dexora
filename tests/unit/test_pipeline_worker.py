@@ -97,6 +97,13 @@ async def test_takes_over_entries_of_a_dead_worker(seen) -> None:
     assert not redis.unread
 
 
+async def test_does_not_claim_its_own_running_jobs(seen) -> None:
+    redis = FakeStream(1)
+    await redis.xreadgroup("s", "g", "dead", 1, 0)
+    await run_until(redis, lambda: not redis.pending, claim_idle_ms=0, max_concurrent=5)
+    assert seen == ["t0"]
+
+
 async def test_survives_a_redis_outage(seen, monkeypatch) -> None:
     sleep = asyncio.sleep
     monkeypatch.setattr(pipeline.asyncio, "sleep", lambda s: sleep(min(s, 0.01)))

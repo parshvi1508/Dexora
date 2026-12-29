@@ -212,7 +212,7 @@ async def subscribe_and_process(
     """Process traces from the stream until cancelled. Several replicas share the work."""
     consumer = consumer or f"worker-{uuid.uuid4().hex[:8]}"
     limit = max_concurrent or settings.pipeline_max_concurrent
-    running: set[asyncio.Task] = set()
+    running: dict[asyncio.Task, str] = {}  # task -> stream entry id
     ready = False
     next_claim = 0.0
     try:
@@ -228,7 +228,9 @@ async def subscribe_and_process(
                     continue
                 entries: list[tuple[str, dict]] = []
                 if time.monotonic() >= next_claim:
-                    entries = await redis.xautoclaim(stream, group, consumer, claim_idle_ms, free)
+                    claimed = await redis.xautoclaim(stream, group, consumer, claim_idle_ms, free)
+                    # A slow job of this worker looks abandoned too. Do not start it twice.
+                    entries = [e for e in claimed if e[0] not in running.values()]
                     if not entries:
                         next_claim = time.monotonic() + CLAIM_EVERY_SECONDS
                 if not entries:
@@ -244,12 +246,13 @@ async def subscribe_and_process(
                 task = asyncio.create_task(
                     _handle_entry(db, redis, blob, stream, group, entry_id, fields)
                 )
-                running.add(task)
-                task.add_done_callback(running.discard)
+                running[task] = entry_id
+                task.add_done_callback(lambda done: running.pop(done, None))
     finally:
-        for task in running:
+        jobs = list(running)
+        for task in jobs:
             task.cancel()
-        await asyncio.gather(*running, return_exceptions=True)
+        await asyncio.gather(*jobs, return_exceptions=True)
 
 
 async def purge_dlq(redis: RedisClient) -> int:
