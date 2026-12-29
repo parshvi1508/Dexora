@@ -14,7 +14,7 @@ import json
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from stress_config import SCENARIOS
@@ -26,7 +26,7 @@ RESULTS_DIR = Path(__file__).parent / "results"
 
 def run_scenario(name: str, config: dict) -> dict:
     RESULTS_DIR.mkdir(exist_ok=True)
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     csv_prefix = str(RESULTS_DIR / f"{name}_{timestamp}")
 
     user_class = "TraceIngestionUser"
@@ -36,8 +36,11 @@ def run_scenario(name: str, config: dict) -> dict:
         user_class = "BurstQueryUser"
 
     cmd = [
-        sys.executable, "-m", "locust",
-        "-f", LOCUST_FILE,
+        sys.executable,
+        "-m",
+        "locust",
+        "-f",
+        LOCUST_FILE,
         "--headless",
         f"--users={config['users']}",
         f"--spawn-rate={config['spawn_rate']}",
@@ -45,13 +48,14 @@ def run_scenario(name: str, config: dict) -> dict:
         f"--host={BASE_URL}",
         f"--csv={csv_prefix}",
         "--only-summary",
+        user_class,
     ]
 
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(f"SCENARIO: {name}")
     print(f"  {config['description']}")
     print(f"  Users: {config['users']}, Spawn: {config['spawn_rate']}, Time: {config['run_time']}")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
 
     start = time.time()
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
@@ -105,9 +109,9 @@ def main() -> None:
             print(f"  ERROR: {name}: {e}")
             results.append({"scenario": name, "error": str(e)})
 
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print("SUMMARY")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
     for r in results:
         status = "PASS" if r.get("returncode") == 0 else "FAIL"
         print(f"  [{status}] {r['scenario']} ({r.get('elapsed_s', '?')}s)")

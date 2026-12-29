@@ -11,12 +11,10 @@ Or use the PowerShell runner: scripts/run_e2e.ps1
 
 from __future__ import annotations
 
-import sys
-import time
-import uuid
-from datetime import datetime, timezone
-
 import os
+import sys
+import uuid
+from datetime import UTC, datetime
 
 import httpx
 
@@ -26,7 +24,7 @@ DB_URL = os.getenv("DATABASE_URL", "postgresql://dexora:dexora@localhost:5433/de
 
 
 def _ts() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 class E2ERunner:
@@ -50,7 +48,9 @@ class E2ERunner:
         print("\n=== 1. Health Check ===")
         try:
             r = self.client.get("/health")
-            self.check("health returns 200 or 503", r.status_code in (200, 503), f"got {r.status_code}")
+            self.check(
+                "health returns 200 or 503", r.status_code in (200, 503), f"got {r.status_code}"
+            )
             body = r.json()
             self.check("health has status field", "status" in body, str(body))
             self.check("health has database field", "database" in body)
@@ -68,7 +68,9 @@ class E2ERunner:
     def step_create_api_key(self) -> bool:
         print("\n=== 2. Create API Key (via DB) ===")
         import asyncio
+
         import asyncpg
+
         from dexora.server.core.auth import generate_api_key, hash_api_key
 
         raw_key = generate_api_key()
@@ -77,9 +79,7 @@ class E2ERunner:
         async def _insert():
             conn = await asyncpg.connect(DB_URL)
             try:
-                await conn.execute(
-                    "DELETE FROM api_keys WHERE scope='admin' AND name='e2e-test'"
-                )
+                await conn.execute("DELETE FROM api_keys WHERE scope='admin' AND name='e2e-test'")
                 await conn.execute(
                     """INSERT INTO api_keys (key_hash, scope, name)
                        VALUES ($1, 'admin', 'e2e-test')""",
@@ -108,7 +108,9 @@ class E2ERunner:
         r = self.client.get("/traces", headers={"X-API-Key": "bad_key_123"})
         self.check("bad format → 401", r.status_code == 401, f"got {r.status_code}")
 
-        r = self.client.get("/traces", headers={"X-API-Key": "dxr_nonexistent000000000000000000000000000"})
+        r = self.client.get(
+            "/traces", headers={"X-API-Key": "dxr_nonexistent000000000000000000000000000"}
+        )
         self.check("unknown key → 401", r.status_code == 401, f"got {r.status_code}")
 
     def step_ingest_trace(self) -> None:
@@ -221,18 +223,24 @@ class E2ERunner:
     def step_frontend(self) -> None:
         print("\n=== 11. Frontend Served ===")
         r = httpx.get(f"{BASE}/", timeout=10)
-        self.check("/ returns HTML", r.status_code == 200 and "html" in r.headers.get("content-type", "").lower(),
-                    f"status={r.status_code} ct={r.headers.get('content-type')}")
+        self.check(
+            "/ returns HTML",
+            r.status_code == 200 and "html" in r.headers.get("content-type", "").lower(),
+            f"status={r.status_code} ct={r.headers.get('content-type')}",
+        )
 
     def step_cleanup(self) -> None:
         print("\n=== 12. Cleanup ===")
         import asyncio
+
         import asyncpg
 
         async def _clean():
             conn = await asyncpg.connect(DB_URL)
             try:
-                await conn.execute("DELETE FROM attributions WHERE span_id=$1", uuid.UUID(self.span_id))
+                await conn.execute(
+                    "DELETE FROM attributions WHERE span_id=$1", uuid.UUID(self.span_id)
+                )
                 await conn.execute("DELETE FROM spans WHERE trace_id=$1", uuid.UUID(self.trace_id))
                 await conn.execute("DELETE FROM traces WHERE id=$1", uuid.UUID(self.trace_id))
                 await conn.execute("DELETE FROM api_keys WHERE name='e2e-test'")

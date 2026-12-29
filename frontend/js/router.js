@@ -1,8 +1,10 @@
-const routes = {};
+const routes = [];
 let currentView = null;
+let generation = 0;
 
-export function register(hash, viewId, handler) {
-  routes[hash] = { viewId, handler };
+/** `nav` is the data-view of the navigation link to highlight. */
+export function register(pattern, viewId, nav, handler) {
+  routes.push({ parts: pattern.split('/'), viewId, nav, handler });
 }
 
 export function navigate(hash) {
@@ -10,56 +12,59 @@ export function navigate(hash) {
 }
 
 function matchRoute(hash) {
-  if (routes[hash]) return { route: routes[hash], params: {} };
-
-  for (const [pattern, route] of Object.entries(routes)) {
-    const patternParts = pattern.split('/');
-    const hashParts = hash.split('/');
-    if (patternParts.length !== hashParts.length) continue;
-
+  const parts = hash.split('/');
+  for (const route of routes) {
+    if (route.parts.length !== parts.length) continue;
     const params = {};
-    let match = true;
-    for (let i = 0; i < patternParts.length; i++) {
-      if (patternParts[i].startsWith(':')) {
-        params[patternParts[i].slice(1)] = hashParts[i];
-      } else if (patternParts[i] !== hashParts[i]) {
-        match = false;
-        break;
-      }
-    }
-    if (match) return { route, params };
+    const matched = route.parts.every((part, i) => {
+      if (part.startsWith(':')) { params[part.slice(1)] = parts[i]; return true; }
+      return part === parts[i];
+    });
+    if (matched) return { route, params };
   }
   return null;
 }
 
+/** Returns a function that says whether the user is still on the page they are on now. */
+export function stillHere() {
+  const mine = generation;
+  return () => mine === generation;
+}
+
+/** Stops timers and late responses that belong to the current page. */
+export function leavePage() {
+  generation++;
+  currentView = null;
+}
+
 export function handleRoute() {
-  const hash = window.location.hash || '#/';
-  const result = matchRoute(hash);
-
-  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-  document.querySelectorAll('.nav-link').forEach(l => l.classList.remove('active'));
-
-  if (result) {
-    const { route, params } = result;
-    const viewEl = document.getElementById(route.viewId);
-    if (viewEl) viewEl.classList.add('active');
-
-    const navLink = document.querySelector(`.nav-link[href="${hash.split('/').slice(0, 2).join('/')}"]`)
-      || document.querySelector(`.nav-link[href="#/"]`);
-    if (navLink) navLink.classList.add('active');
-
-    currentView = route.viewId;
-    if (route.handler) route.handler(params);
-  } else {
-    const tracesView = document.getElementById('view-traces');
-    if (tracesView) tracesView.classList.add('active');
-    const defaultLink = document.querySelector('.nav-link[href="#/"]');
-    if (defaultLink) defaultLink.classList.add('active');
+  const match = matchRoute(window.location.hash || '#/');
+  if (!match) {
+    window.location.replace('#/');
+    return;
   }
+  const { route, params } = match;
+  const changedView = currentView && currentView !== route.viewId;
+  leavePage();
+  currentView = route.viewId;
+
+  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === route.viewId));
+  document.querySelectorAll('.nav-link').forEach((link) => {
+    const active = link.dataset.view === route.nav;
+    link.classList.toggle('active', active);
+    if (active) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
+  document.body.classList.toggle('show-hero', route.viewId === 'view-checks');
+
+  if (changedView) {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    // Tell keyboard and screen reader users where they landed.
+    document.querySelector(`#${route.viewId} h1`)?.focus({ preventScroll: true });
+  }
+  route.handler(params);
 }
 
 export function getCurrentView() {
   return currentView;
 }
-
-window.addEventListener('hashchange', handleRoute);

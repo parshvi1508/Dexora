@@ -3,280 +3,537 @@
 from __future__ import annotations
 
 import asyncio
-import atexit
 import functools
+import inspect
 import logging
+import os
 import time
 import uuid
-from contextvars import ContextVar
+from collections.abc import Callable
+from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
+from dexora.sdk import payload as pl
 from dexora.sdk.buffer import RingBuffer
+from dexora.sdk.delivery import BufferedTrace, DeliveryWorker
 from dexora.sdk.emitter import Emitter, HttpEmitter
 from dexora.sdk.scrubber import PIIScrubber
 
 log = logging.getLogger(__name__)
 _current_span: ContextVar[SpanContext | None] = ContextVar("_current_span", default=None)
 
+DEFAULT_ENDPOINT = "http://localhost:8000"
+MAX_OPEN_TRACES = 10_000  # traces that were started but never ended
+
 
 @dataclass(slots=True)
 class SpanContext:
-    span_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    span_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     trace_id: str = ""
     parent_span_id: str | None = None
     name: str = ""
     span_type: str = "chain"
     started_at: float = field(default_factory=time.perf_counter)
-    start_time: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    start_time: datetime = field(default_factory=lambda: datetime.now(UTC))
     input_data: dict[str, Any] | None = None
     output_data: dict[str, Any] | None = None
     tokens_used: int | None = None
     model: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
+    def record(self, key: str, value: Any) -> None:
+        """Store a bounded JSON-safe copy of `value` as input_data or output_data."""
+        data, truncated = pl.capture(value)
+        setattr(self, key, data)
+        if truncated:
+            self.metadata["truncated"] = True
+
+    def fail(self, error: BaseException | str) -> None:
+        self.metadata["error"] = error if isinstance(error, str) else pl.error_text(error)
+
     def to_dict(self) -> dict[str, Any]:
+        """The span in the shape and limits of the ingest API."""
+        elapsed = time.perf_counter() - self.started_at
+        metadata, cut = pl.capture(self.metadata)
+        if cut:
+            metadata["truncated"] = True
+        metadata["duration_ms"] = round(elapsed * 1000, 2)
+        data: dict[str, dict[str, Any] | None] = {}
+        for key in ("input_data", "output_data"):
+            value, cut = pl.capture(getattr(self, key))
+            data[key] = value if value is None or isinstance(value, dict) else {"value": value}
+            if cut:
+                metadata["truncated"] = True
+        span_type = self.span_type
+        if span_type not in pl.SPAN_TYPES:
+            metadata["span_type"], span_type = str(span_type), "chain"
+        tokens = self.tokens_used if isinstance(self.tokens_used, (int, float)) else 0
         return {
-            "id": self.span_id, "parent_span_id": self.parent_span_id,
-            "name": self.name, "span_type": self.span_type,
+            "id": pl.to_uuid(self.span_id),
+            "parent_span_id": pl.to_uuid(self.parent_span_id) if self.parent_span_id else None,
+            "name": pl.clean_str(str(self.name))[:256] or "span",
+            "span_type": span_type,
             "started_at": self.start_time.isoformat(),
-            "ended_at": datetime.now(timezone.utc).isoformat(),
-            "input_data": self.input_data, "output_data": self.output_data,
-            "tokens_used": self.tokens_used, "model": self.model,
-            "metadata": {**self.metadata, "duration_ms": round((time.perf_counter() - self.started_at) * 1000, 2)},
+            "ended_at": (self.start_time + timedelta(seconds=elapsed)).isoformat(),
+            **data,
+            "tokens_used": int(tokens) if tokens > 0 else None,
+            "model": pl.clean_str(str(self.model))[:128] if self.model else None,
+            "metadata": metadata,
         }
 
 
 class DexoraClient:
-    __slots__ = ("_agent_name", "_buffer", "_emitter", "_traces", "_flush_interval", "_flush_threshold", "_flush_task", "_scrubber", "_atexit_registered")
+    """Collects traces and delivers them from a background thread."""
 
-    def __init__(self, endpoint: str = "http://localhost:8000", buffer_size: int = 1024,
-                 emitter: Emitter | None = None, agent_name: str = "default",
-                 flush_interval: float = 1.0, flush_threshold: int = 10,
-                 api_key: str | None = None, scrub_pii: bool = True,
-                 scrub_patterns: list[str] | None = None) -> None:
-        self._agent_name = agent_name
+    def __init__(
+        self,
+        endpoint: str = DEFAULT_ENDPOINT,
+        buffer_size: int = 1024,
+        emitter: Emitter | None = None,
+        agent_name: str = "default",
+        flush_interval: float = 1.0,
+        flush_threshold: int = 10,
+        api_key: str | None = None,
+        scrub_pii: bool = True,
+        scrub_patterns: list[str] | None = None,
+    ) -> None:
+        self._agent_name = pl.clean_agent_name(agent_name)
         self._buffer = RingBuffer(capacity=buffer_size)
         self._emitter = emitter or HttpEmitter(endpoint, api_key=api_key)
-        self._traces: dict[str, dict[str, Any]] = {}
-        self._flush_interval = flush_interval
-        self._flush_threshold = flush_threshold
-        self._flush_task: asyncio.Task | None = None
         self._scrubber = PIIScrubber(patterns=scrub_patterns) if scrub_pii else None
-        self._atexit_registered = False
+        self._traces: dict[str, dict[str, Any]] = {}
+        self._worker = DeliveryWorker(
+            self._buffer,
+            self._emitter,
+            lambda trace: pl.finalize(trace, self._scrubber),
+            flush_interval,
+            flush_threshold,
+        )
 
     @property
     def buffer(self) -> RingBuffer:
         return self._buffer
 
-    def _start_auto_flush(self) -> None:
-        try:
-            loop = asyncio.get_running_loop()
-            if self._flush_task is None or self._flush_task.done():
-                self._flush_task = loop.create_task(self._auto_flush_loop())
-        except RuntimeError:
-            pass
-        if not self._atexit_registered:
-            atexit.register(self._atexit_flush)
-            self._atexit_registered = True
+    @property
+    def dropped(self) -> int:
+        """Traces lost to a full buffer or refused by the server."""
+        return self._buffer.dropped + self._worker.rejected
 
-    def _atexit_flush(self) -> None:
-        items = self._buffer.drain()
-        if not items:
-            return
-        log.debug("atexit flush: %d items", len(items))
-        try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                loop.create_task(self._emitter.emit_batch(items))
-            else:
-                loop.run_until_complete(self._emitter.emit_batch(items))
-        except Exception:
-            log.warning("atexit flush failed, %d traces lost", len(items))
-
-    async def flush(self) -> None:
-        await self._flush()
-
-    async def _auto_flush_loop(self) -> None:
-        while True:
-            await asyncio.sleep(self._flush_interval)
-            await self._flush()
+    # --- traces ---
 
     def start_trace(self, trace_id: str | None = None) -> str:
-        tid = trace_id or uuid.uuid4().hex
+        tid = pl.to_uuid(trace_id) if trace_id else str(uuid.uuid4())
+        while len(self._traces) >= MAX_OPEN_TRACES:
+            self._traces.pop(next(iter(self._traces), ""), None)
         self._traces[tid] = {
-            "id": tid, "agent_name": self._agent_name, "status": "running",
-            "started_at": datetime.now(timezone.utc).isoformat(), "ended_at": None,
-            "metadata": {}, "total_tokens": 0, "total_cost_usd": 0.0, "model_used": None, "spans": [],
+            "id": tid,
+            "agent_name": self._agent_name,
+            "status": "running",
+            "started_at": datetime.now(UTC).isoformat(),
+            "ended_at": None,
+            "metadata": {},
+            "total_tokens": 0,
+            "total_cost_usd": 0.0,
+            "model_used": None,
+            "spans": [],
         }
-        self._start_auto_flush()
         log.debug("trace started: id=%s agent=%s", tid, self._agent_name)
         return tid
 
+    def _open(self, trace_id: str) -> dict[str, Any] | None:
+        td = self._traces.get(trace_id)
+        return td if td or not trace_id else self._traces.get(pl.to_uuid(trace_id))
+
+    def has_trace(self, trace_id: str) -> bool:
+        return self._open(trace_id) is not None
+
+    def set_trace_metadata(self, trace_id: str, /, **values: Any) -> None:
+        """Add trace metadata. `question` and `answer` override the server's inference."""
+        td = self._open(trace_id)
+        if td is not None:
+            data, truncated = pl.capture(values)
+            td["metadata"].update(data)
+            if truncated:
+                td["metadata"]["truncated"] = True
+
     def end_trace(self, trace_id: str, status: str = "completed") -> None:
-        td = self._traces.pop(trace_id, None)
-        if not td:
+        td = self._open(trace_id)
+        if td is None or self._traces.pop(td["id"], None) is None:
             return
-        td["status"] = status
-        td["ended_at"] = datetime.now(timezone.utc).isoformat()
-        self._buffer.append(td)
-        log.debug("trace ended: id=%s status=%s spans=%d", trace_id, status, len(td["spans"]))
-        if self._buffer.size >= self._flush_threshold:
-            log.debug("flush threshold reached: buffer=%d threshold=%d", self._buffer.size, self._flush_threshold)
-            self._try_flush()
+        spans = td["spans"]
+        td["status"] = status if status in ("completed", "failed", "running") else "completed"
+        td["ended_at"] = datetime.now(UTC).isoformat()
+        td["total_tokens"] = sum(s["tokens_used"] or 0 for s in spans)
+        td["model_used"] = next((s["model"] for s in reversed(spans) if s["model"]), None)
+        self._buffer.append(BufferedTrace(td))
+        log.debug("trace ended: id=%s status=%s spans=%d", td["id"], status, len(spans))
+        self._worker.notify()
 
     def _add_span(self, trace_id: str, span: SpanContext) -> None:
-        td = self._traces.get(trace_id)
-        if not td:
+        td = self._open(trace_id)
+        if td is None:
+            return
+        # Children end before their root, so one place is kept free for the root.
+        limit = pl.MAX_SPANS if span.parent_span_id is None else pl.MAX_SPANS - 1
+        if len(td["spans"]) >= limit:
+            td["metadata"]["dropped_spans"] = td["metadata"].get("dropped_spans", 0) + 1
             return
         td["spans"].append(span.to_dict())
-        if span.tokens_used:
-            td["total_tokens"] += span.tokens_used
-        if span.model:
-            td["model_used"] = span.model
 
-    def _try_flush(self) -> None:
+    def log_rag(
+        self,
+        question: str,
+        documents: Any,
+        answer: Any,
+        model: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> str:
+        """Record one RAG answer without any framework. Returns the trace id."""
+        tid = self.start_trace()
         try:
-            asyncio.get_running_loop().create_task(self._flush())
-        except RuntimeError:
-            pass
+            text = pl.extract_text(answer)
+            answer = str(answer or "") if text is None else text
+            question = str(question or "")
+            root = SpanContext(trace_id=tid, name="rag")
+            root.record("input_data", {"args": [], "kwargs": {"question": question}})
+            root.record("output_data", {"result": answer})
 
-    async def _flush(self) -> None:
-        items = self._buffer.drain()
-        if not items:
-            return
-        try:
-            sent = await self._emitter.emit_batch(items)
-            if sent < len(items):
-                log.warning("flush partial: sent=%d/%d, re-buffering %d", sent, len(items), len(items) - sent)
-            for item in items[sent:]:
-                self._buffer.append(item)
-        except Exception as exc:
-            log.warning("flush failed: %s, re-buffering %d items", exc, len(items))
-            for item in items:
-                self._buffer.append(item)
+            def child(name: str, span_type: str, inputs: Any, outputs: Any) -> None:
+                span = SpanContext(
+                    trace_id=tid, parent_span_id=root.span_id, name=name, span_type=span_type
+                )
+                if span_type == "llm_call":
+                    span.model = model
+                span.record("input_data", inputs)
+                span.record("output_data", outputs)
+                self._add_span(tid, span)
+
+            docs = pl.to_documents(documents)
+            child("retrieval", "retrieval", {"query": question}, {"documents": docs})
+            child("llm", "llm_call", {"prompts": [question]}, {"response": answer})
+            self._add_span(tid, root)
+            extra = metadata if isinstance(metadata, dict) else {}
+            self.set_trace_metadata(tid, **{str(k): v for k, v in extra.items()})
+            given = {"question": question, "answer": answer}
+            self.set_trace_metadata(tid, **{k: v for k, v in given.items() if v})
+        except Exception:
+            log.warning("dexora: log_rag could not record everything", exc_info=True)
+        self.end_trace(tid)
+        return tid
+
+    # --- delivery ---
+
+    def flush_sync(self, timeout: float = 5.0) -> bool:
+        """Send buffered traces now. True when nothing is left to send."""
+        return self._worker.flush(timeout)
+
+    def shutdown(self, timeout: float = 5.0) -> bool:
+        """Final flush and close. True when every trace was handed over."""
+        return self._worker.shutdown(timeout)
+
+    async def flush(self) -> None:
+        await asyncio.to_thread(self.flush_sync)
 
     async def close(self) -> None:
-        log.debug("sdk client closing, final flush")
-        if self._flush_task and not self._flush_task.done():
-            self._flush_task.cancel()
-        await self._flush()
-        await self._emitter.close()
+        await asyncio.to_thread(self.shutdown)
 
 
 _default_client: DexoraClient | None = None
 
 
 def init(
-    endpoint: str = "http://localhost:8000",
+    endpoint: str | None = None,
     agent_name: str = "default",
     buffer_size: int = 1024,
     api_key: str | None = None,
     scrub_pii: bool = True,
     scrub_patterns: list[str] | None = None,
 ) -> DexoraClient:
+    """Set the default client. Endpoint and key default to DEXORA_ENDPOINT, DEXORA_API_KEY."""
     global _default_client
     _default_client = DexoraClient(
-        endpoint=endpoint, agent_name=agent_name, buffer_size=buffer_size,
-        api_key=api_key, scrub_pii=scrub_pii, scrub_patterns=scrub_patterns,
+        endpoint=endpoint or os.environ.get("DEXORA_ENDPOINT") or DEFAULT_ENDPOINT,
+        agent_name=agent_name,
+        buffer_size=buffer_size,
+        api_key=api_key or os.environ.get("DEXORA_API_KEY") or None,
+        scrub_pii=scrub_pii,
+        scrub_patterns=scrub_patterns,
     )
     return _default_client
 
 
 def get_client() -> DexoraClient:
-    global _default_client
     if _default_client is None:
-        log.warning("dexora SDK not initialized, auto-init with defaults (call init() for custom config)")
-        _default_client = DexoraClient()
+        log.warning("dexora SDK not initialized, using defaults (call init() for custom config)")
+        return init()
     return _default_client
 
 
-def _safe_capture(args: tuple, kwargs: dict, scrubber: PIIScrubber | None = None) -> dict:
-    try:
-        result = {"args": [repr(a)[:500] for a in args], "kwargs": {k: repr(v)[:500] for k, v in kwargs.items()}}
-        return scrubber.scrub_dict(result) if scrubber else result
-    except Exception:
-        return {"error": "capture failed"}
+def log_rag(
+    question: str,
+    documents: Any,
+    answer: Any,
+    model: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> str:
+    """`DexoraClient.log_rag` on the default client."""
+    return get_client().log_rag(question, documents, answer, model=model, metadata=metadata)
 
 
-def _safe_serialize(obj: Any, scrubber: PIIScrubber | None = None) -> dict:
-    try:
-        result = {"result": repr(obj)[:1000]}
-        return scrubber.scrub_dict(result) if scrubber else result
-    except Exception:
-        return {"error": "serialize failed"}
+class SpanScope:
+    """One traced call. `with scope:` makes it the current span while host code runs.
 
+    No method raises: if tracing breaks, the host's call goes on without it.
+    """
 
-def _run_span(client: DexoraClient, func_name: str, span_type: str, capture_input: bool, capture_output: bool):
-    parent = _current_span.get()
-    trace_id = parent.trace_id if parent and parent.trace_id else client.start_trace()
-    span = SpanContext(
-        trace_id=trace_id, parent_span_id=parent.span_id if parent else None,
-        name=func_name, span_type=span_type,
-    )
-    return trace_id, span, parent
+    __slots__ = ("client", "span", "owned", "_token")
 
+    def __init__(
+        self, name: str, span_type: str, client: Callable[[], DexoraClient] | None = None
+    ) -> None:
+        self.span: SpanContext | None = None
+        self._token: Token[SpanContext | None] | None = None
+        try:
+            self.client = client() if client else get_client()
+            parent = _current_span.get()
+            # A span copied into a background task can outlive its trace: start a new one then.
+            if parent is not None and not self.client.has_trace(parent.trace_id):
+                parent = None
+            self.owned = parent is None
+            self.span = SpanContext(
+                trace_id=parent.trace_id if parent else self.client.start_trace(),
+                parent_span_id=parent.span_id if parent else None,
+                name=name,
+                span_type=span_type,
+            )
+        except Exception:
+            log.debug("dexora tracing unavailable, executing without trace", exc_info=True)
 
-def trace(name: str | None = None, span_type: str = "chain", capture_input: bool = True, capture_output: bool = True) -> Callable:
-    def dec(func: Callable) -> Callable:
-        fn = name or func.__name__
+    def __enter__(self) -> SpanScope:
+        if self.span:
+            self._token = _current_span.set(self.span)
+        return self
 
-        @functools.wraps(func)
-        async def async_wrap(*a: Any, **kw: Any) -> Any:
+    def __exit__(self, *exc: Any) -> None:
+        if self._token:
             try:
-                client = get_client()
-                tid, span, parent = _run_span(client, fn, span_type, capture_input, capture_output)
+                _current_span.reset(self._token)
+            except ValueError:  # resumed in another context, which has its own value
+                pass
+            self._token = None
+
+    def record(self, key: str, build: Callable[[], Any]) -> None:
+        if self.span:
+            try:
+                self.span.record(key, build())
             except Exception:
-                log.debug("dexora tracing unavailable, executing without trace")
-                return await func(*a, **kw)
-            if capture_input:
-                span.input_data = _safe_capture(a, kw, client._scrubber)
-            tok = _current_span.set(span)
+                log.debug("dexora capture failed", exc_info=True)
+
+    def finish(self, error: BaseException | None = None, **trace_metadata: Any) -> None:
+        if not self.span:
+            return
+        try:
+            if error is not None:
+                self.span.fail(error)
+            self.client._add_span(self.span.trace_id, self.span)
+            if self.owned:
+                if trace_metadata:
+                    self.client.set_trace_metadata(self.span.trace_id, **trace_metadata)
+                self.client.end_trace(
+                    self.span.trace_id, "completed" if error is None else "failed"
+                )
+        except Exception:
+            log.debug("dexora span finalization failed", exc_info=True)
+
+
+def _call_input(span_type: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
+    data: dict[str, Any] = {"args": args, "kwargs": kwargs}
+    if span_type == "retrieval":
+        query = pl.find_query(args, kwargs)
+        if query is not None:
+            data["query"] = query
+    return data
+
+
+def _call_output(span_type: str, result: Any) -> dict[str, Any]:
+    if span_type == "retrieval":
+        return {"documents": pl.to_documents(result)}
+    if span_type == "llm_call":
+        text = pl.extract_text(result)
+        if text is not None:
+            return {"result": result, "response": text}
+    return {"result": result}
+
+
+class _Stream:
+    """Bounded record of what a generator yielded."""
+
+    def __init__(self, span_type: str) -> None:
+        self._type = span_type
+        self._items: list[Any] = []
+        self._texts: list[str] = []
+        self._chars = 0
+
+    def add(self, item: Any) -> None:
+        if len(self._items) <= pl.MAX_ITEMS:
+            self._items.append(item)
+        if self._type == "llm_call" and self._chars <= pl.MAX_STRING:
+            text = pl.extract_text(item)
+            if text:
+                self._texts.append(text)
+                self._chars += len(text)
+
+    def output(self) -> dict[str, Any]:
+        if self._texts:
+            return {"response": "".join(self._texts)}
+        return _call_output("chain" if self._type == "llm_call" else self._type, self._items)
+
+
+def instrument(
+    func: Callable[..., Any],
+    name: str,
+    span_type: str,
+    capture_input: bool = True,
+    capture_output: bool = True,
+    client: Callable[[], DexoraClient] | None = None,
+) -> Callable[..., Any]:
+    """Wrap a sync or async function or generator function in a span."""
+
+    def begin(args: tuple[Any, ...], kwargs: dict[str, Any]) -> SpanScope:
+        scope = SpanScope(name, span_type, client)
+        if capture_input:
+            scope.record("input_data", lambda: _call_input(span_type, args, kwargs))
+        return scope
+
+    def end(scope: SpanScope, result: Any) -> None:
+        if capture_output:
+            scope.record("output_data", lambda: _call_output(span_type, result))
+        scope.finish()
+
+    def end_stream(scope: SpanScope, stream: _Stream, error: BaseException | None) -> None:
+        if capture_output:
+            scope.record("output_data", stream.output)
+        scope.finish(error)
+
+    def collect(stream: _Stream, item: Any) -> None:
+        if capture_output:
             try:
+                stream.add(item)
+            except Exception:
+                log.debug("dexora capture failed", exc_info=True)
+
+    @functools.wraps(func)
+    async def async_wrap(*a: Any, **kw: Any) -> Any:
+        scope = begin(a, kw)
+        try:
+            with scope:
                 result = await func(*a, **kw)
-                if capture_output:
-                    span.output_data = _safe_serialize(result, client._scrubber)
-                return result
-            except Exception as exc:
-                span.metadata["error"] = str(exc)
-                raise
-            finally:
-                try:
-                    client._add_span(tid, span)
-                    _current_span.reset(tok)
-                    if parent is None:
-                        client.end_trace(tid)
-                except Exception:
-                    log.debug("dexora span finalization failed")
+        except BaseException as exc:
+            scope.finish(exc)
+            raise
+        end(scope, result)
+        return result
 
-        @functools.wraps(func)
-        def sync_wrap(*a: Any, **kw: Any) -> Any:
-            try:
-                client = get_client()
-                tid, span, parent = _run_span(client, fn, span_type, capture_input, capture_output)
-            except Exception:
-                log.debug("dexora tracing unavailable, executing without trace")
-                return func(*a, **kw)
-            if capture_input:
-                span.input_data = _safe_capture(a, kw, client._scrubber)
-            tok = _current_span.set(span)
-            try:
+    @functools.wraps(func)
+    def sync_wrap(*a: Any, **kw: Any) -> Any:
+        scope = begin(a, kw)
+        try:
+            with scope:
                 result = func(*a, **kw)
-                if capture_output:
-                    span.output_data = _safe_serialize(result, client._scrubber)
-                return result
-            except Exception as exc:
-                span.metadata["error"] = str(exc)
-                raise
-            finally:
-                try:
-                    client._add_span(tid, span)
-                    _current_span.reset(tok)
-                    if parent is None:
-                        client.end_trace(tid)
-                except Exception:
-                    log.debug("dexora span finalization failed")
+        except BaseException as exc:
+            scope.finish(exc)
+            raise
+        end(scope, result)
+        return result
 
-        return async_wrap if asyncio.iscoroutinefunction(func) else sync_wrap
+    # Generators: the span is current only while the generator's own code runs, and it
+    # ends when iteration does. A consumer that stops early is not an error.
+
+    @functools.wraps(func)
+    def gen_wrap(*a: Any, **kw: Any) -> Any:
+        scope, stream = begin(a, kw), _Stream(span_type)
+        sent: Any = None
+        thrown: BaseException | None = None
+        error: BaseException | None = None
+        try:
+            gen = func(*a, **kw)
+            while True:
+                try:
+                    with scope:
+                        item = gen.send(sent) if thrown is None else gen.throw(thrown)
+                except StopIteration as stop:
+                    return stop.value
+                collect(stream, item)
+                sent = thrown = None
+                try:
+                    sent = yield item
+                except GeneratorExit:
+                    with scope:
+                        gen.close()
+                    raise
+                except BaseException as exc:
+                    thrown = exc
+        except GeneratorExit:
+            raise
+        except BaseException as exc:
+            error = exc
+            raise
+        finally:
+            end_stream(scope, stream, error)
+
+    @functools.wraps(func)
+    async def async_gen_wrap(*a: Any, **kw: Any) -> Any:
+        scope, stream = begin(a, kw), _Stream(span_type)
+        sent: Any = None
+        thrown: BaseException | None = None
+        error: BaseException | None = None
+        try:
+            gen = func(*a, **kw)
+            while True:
+                try:
+                    with scope:
+                        item = await (gen.asend(sent) if thrown is None else gen.athrow(thrown))
+                except StopAsyncIteration:
+                    return
+                collect(stream, item)
+                sent = thrown = None
+                try:
+                    sent = yield item
+                except GeneratorExit:
+                    with scope:
+                        await gen.aclose()
+                    raise
+                except BaseException as exc:
+                    thrown = exc
+        except GeneratorExit:
+            raise
+        except BaseException as exc:
+            error = exc
+            raise
+        finally:
+            end_stream(scope, stream, error)
+
+    if inspect.isasyncgenfunction(func):
+        return async_gen_wrap
+    if inspect.isgeneratorfunction(func):
+        return gen_wrap
+    if inspect.iscoroutinefunction(func):
+        return async_wrap
+    return sync_wrap
+
+
+def trace(
+    name: str | None = None,
+    span_type: str = "chain",
+    capture_input: bool = True,
+    capture_output: bool = True,
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Decorator that records each call as a span, and as a trace when it is the outermost."""
+
+    def dec(func: Callable[..., Any]) -> Callable[..., Any]:
+        span_name = name or str(getattr(func, "__name__", type(func).__name__))
+        return instrument(func, span_name, span_type, capture_input, capture_output)
+
     return dec

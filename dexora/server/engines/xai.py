@@ -2,7 +2,9 @@
 Semaphore-bounded concurrent computation per SPEC 02/06.
 
 Perturbation: mask-each-segment, re-run LLM, compare outputs via SequenceMatcher.
-Optimizations: concurrent via asyncio.gather, skip <10-token segments, early exit.
+Optimizations: concurrent via asyncio.gather, skip <10-token segments, early exit,
+at most MAX_SEGMENTS LLM calls per span.
+Confidence is None: one perturbation pass gives no measure of its own reliability.
 Memory influence: RAG-specific metric (retrieved_chunks / user_query attribution ratio).
 """
 
@@ -10,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -27,6 +30,7 @@ _sem = asyncio.Semaphore(settings.xai_max_concurrent)
 MIN_SEGMENT_TOKENS = 10
 EARLY_EXIT_THRESHOLD = 0.9
 NON_DETERMINISTIC_RUNS = 3
+MAX_SEGMENTS = 12  # one LLM call per segment
 
 
 @dataclass(slots=True)
@@ -41,7 +45,7 @@ class Segment:
 class AttributionOutput:
     segments: list[Segment]
     scores: list[float]
-    confidence: float
+    confidence: float | None
     method: str
     flags: list[str] = field(default_factory=list)
 
@@ -74,64 +78,36 @@ class PerturbationEngine(AttributionEngine):
         early_exit: bool = True,
     ) -> AttributionOutput:
         if not input_text:
-            return AttributionOutput([], [], 0.0, "perturbation")
+            return AttributionOutput([], [], None, "perturbation")
 
         if not output_text:
             segs = self._segment(input_text, max_segments)
-            return AttributionOutput(
-                segs, [0.0] * len(segs), 0.0, "perturbation", ["no_signal"]
-            )
+            return AttributionOutput(segs, [0.0] * len(segs), None, "perturbation", ["no_signal"])
 
         segs = self._segment(input_text, max_segments)
         if not segs:
-            return AttributionOutput([], [], 0.0, "perturbation")
+            return AttributionOutput([], [], None, "perturbation")
 
-        if skip_short:
-            active = [(i, s) for i, s in enumerate(segs) if len(s.text.split()) >= MIN_SEGMENT_TOKENS]
-            skipped = [(i, s) for i, s in enumerate(segs) if len(s.text.split()) < MIN_SEGMENT_TOKENS]
-        else:
-            active = list(enumerate(segs))
-            skipped = []
-
+        active = [
+            (i, s)
+            for i, s in enumerate(segs)
+            if not skip_short or len(s.text.split()) >= MIN_SEGMENT_TOKENS
+        ]
         if not active:
             active = list(enumerate(segs))
-            skipped = []
 
         scores = [0.0] * len(segs)
-        flags: list[str] = []
+        first: list[float | None] = []
 
-        if not _llm.available:
-            flags.append("fallback_no_llm_key")
+        if early_exit and _llm.available and len(active) > 1:
+            first = [await self._llm_delta(input_text, output_text, active[0][1])]
+            if first[0] is not None and first[0] > EARLY_EXIT_THRESHOLD:
+                scores[active[0][0]] = 1.0
+                return AttributionOutput(segs, scores, None, "perturbation", ["early_exit"])
 
-        if early_exit and len(active) > 1:
-            first_idx, first_seg = active[0]
-            first_score = await self._compute_single_delta(
-                input_text, output_text, first_seg
-            )
-            scores[first_idx] = first_score
-            if first_score > EARLY_EXIT_THRESHOLD:
-                total = first_score
-                if total > 0:
-                    scores = [s / total for s in scores]
-                flags.append("early_exit")
-                return AttributionOutput(
-                    segs, scores, self._confidence(scores), "perturbation", flags
-                )
-            remaining = active[1:]
-        else:
-            remaining = active
-
-        results = await asyncio.gather(
-            *(
-                self._compute_single_delta(input_text, output_text, seg)
-                for _, seg in remaining
-            )
-        )
-        for (idx, _), score in zip(remaining, results):
+        deltas, flags = await self._deltas(input_text, output_text, [s for _, s in active], first)
+        for (idx, _), score in zip(active, deltas):
             scores[idx] = score
-
-        for idx, _ in skipped:
-            scores[idx] = 0.0
 
         self._deduplicate_scores(segs, scores)
 
@@ -142,9 +118,7 @@ class PerturbationEngine(AttributionEngine):
         if self._is_diffuse(scores):
             flags.append("diffuse_attribution")
 
-        return AttributionOutput(
-            segs, scores, self._confidence(scores), "perturbation", flags
-        )
+        return AttributionOutput(segs, scores, None, "perturbation", flags)
 
     async def compute_segmented(
         self,
@@ -153,7 +127,9 @@ class PerturbationEngine(AttributionEngine):
     ) -> AttributionOutput:
         """Compute attribution on pre-segmented input (system prompt, query, docs, etc.)."""
         if not segments or not output_text:
-            return AttributionOutput([], [], 0.0, "perturbation", ["no_signal"] if not output_text else [])
+            return AttributionOutput(
+                [], [], None, "perturbation", ["no_signal"] if not output_text else []
+            )
 
         full_input = " ".join(s.get("text", "") for s in segments)
         segs = []
@@ -167,22 +143,16 @@ class PerturbationEngine(AttributionEngine):
             segs.append(Segment(text, start, start + len(text), label))
             pos = start + len(text)
 
-        results = await asyncio.gather(
-            *(self._compute_single_delta(full_input, output_text, seg) for seg in segs)
-        )
-        scores = list(results)
+        scores, flags = await self._deltas(full_input, output_text, segs)
 
         total = sum(scores)
         if total > 0:
             scores = [s / total for s in scores]
 
-        flags: list[str] = []
         if self._is_diffuse(scores):
             flags.append("diffuse_attribution")
 
-        return AttributionOutput(
-            segs, scores, self._confidence(scores), "perturbation", flags
-        )
+        return AttributionOutput(segs, scores, None, "perturbation", flags)
 
     async def compute_averaged(
         self,
@@ -192,12 +162,18 @@ class PerturbationEngine(AttributionEngine):
         max_segments: int = 100,
     ) -> AttributionOutput:
         """Run perturbation N times and average scores (non-deterministic models)."""
+        max_segments = min(max_segments, max(1, MAX_SEGMENTS // runs))
         all_results = await asyncio.gather(
-            *(self.compute(input_text, output_text, max_segments, skip_short=False, early_exit=False) for _ in range(runs))
+            *(
+                self.compute(
+                    input_text, output_text, max_segments, skip_short=False, early_exit=False
+                )
+                for _ in range(runs)
+            )
         )
 
         if not all_results or not all_results[0].segments:
-            return AttributionOutput([], [], 0.0, "perturbation", ["averaged"])
+            return AttributionOutput([], [], None, "perturbation", ["averaged"])
 
         n = len(all_results[0].scores)
         avg_scores = [
@@ -210,62 +186,64 @@ class PerturbationEngine(AttributionEngine):
             avg_scores = [s / total for s in avg_scores]
 
         flags = ["averaged", f"runs={runs}"]
+        flags += sorted({f for r in all_results for f in r.flags if f != "diffuse_attribution"})
         if self._is_diffuse(avg_scores):
             flags.append("diffuse_attribution")
 
         return AttributionOutput(
-            all_results[0].segments, avg_scores,
-            self._confidence(avg_scores), "perturbation", flags,
+            all_results[0].segments,
+            avg_scores,
+            None,
+            "perturbation",
+            flags,
         )
 
-    async def _compute_single_delta(
-        self, full_input: str, output_text: str, seg: Segment
-    ) -> float:
-        masked = full_input[: seg.start] + "[MASKED]" + full_input[seg.end :]
+    async def _deltas(
+        self,
+        full_input: str,
+        output_text: str,
+        segs: list[Segment],
+        done: list[float | None] | None = None,
+    ) -> tuple[list[float], list[str]]:
+        """Score every segment, with flags saying how the scores were obtained.
+
+        `done` holds results already computed for the leading segments. Text-diff scores are
+        never mixed with LLM scores: the two scales are not comparable.
+        """
+        flag = "fallback_no_llm_key"
         if _llm.available:
-            try:
-                masked_output = await _llm.generate(masked)
-                return 1.0 - _text_similarity(output_text, masked_output)
-            except Exception:
-                log.warning("LLM call failed for perturbation, using text fallback")
-        return _text_delta_fallback(output_text, masked)
+            done = done or []
+            deltas = done + await asyncio.gather(
+                *(self._llm_delta(full_input, output_text, seg) for seg in segs[len(done) :])
+            )
+            failed = deltas.count(None)
+            if failed < len(deltas):
+                flags = ["llm_partial_failure"] if failed else []
+                return [d or 0.0 for d in deltas], flags
+            flag = "llm_failed"
+        return [_text_delta_fallback(output_text, _mask(full_input, s)) for s in segs], [flag]
+
+    async def _llm_delta(self, full_input: str, output_text: str, seg: Segment) -> float | None:
+        """Output change when `seg` is masked, or None when the LLM gave no answer."""
+        try:
+            masked_output = await _llm.generate(_mask(full_input, seg))
+        except Exception as exc:
+            log.warning("LLM call failed for perturbation: %s", type(exc).__name__)
+            return None
+        if not masked_output:
+            return None
+        return max(0.0, 1.0 - _text_similarity(output_text, masked_output))
 
     def _segment(self, text: str, mx: int) -> list[Segment]:
-        words = text.split()
-        if not words:
-            return []
-        if len(words) <= mx:
-            segs, pos = [], 0
-            for w in words:
-                try:
-                    start = text.index(w, pos)
-                except ValueError:
-                    start = pos
-                segs.append(Segment(w, start, min(start + len(w), len(text))))
-                pos = start + len(w)
-            return segs
-
-        chunk = max(1, len(words) // mx)
-        segs, pos = [], 0
-        for i in range(0, len(words), chunk):
-            cw = words[i : i + chunk]
-            ct = " ".join(cw)
-            try:
-                start = text.index(cw[0], pos)
-            except ValueError:
-                start = pos
-            segs.append(Segment(ct, start, min(start + len(ct), len(text))))
-            pos = start + len(ct)
-            if len(segs) >= mx:
-                break
+        """Split into at most min(mx, MAX_SEGMENTS) word chunks that cover the whole text."""
+        words = list(re.finditer(r"\S+", text))
+        n = min(len(words), mx, MAX_SEGMENTS)
+        segs = []
+        for i in range(n):
+            chunk = words[i * len(words) // n : (i + 1) * len(words) // n]
+            start, end = chunk[0].start(), chunk[-1].end()
+            segs.append(Segment(text[start:end], start, end))
         return segs
-
-    def _confidence(self, scores: list[float]) -> float:
-        if not scores:
-            return 0.0
-        mx = max(scores)
-        avg = sum(scores) / len(scores)
-        return min(1.0, mx / max(avg, 0.001)) if avg else 0.0
 
     def _is_diffuse(self, scores: list[float]) -> bool:
         return bool(scores) and max(scores) < 0.3
@@ -282,9 +260,14 @@ class PerturbationEngine(AttributionEngine):
                 seen[seg.text] = i
 
 
+def _mask(text: str, seg: Segment) -> str:
+    return text[: seg.start] + "[MASKED]" + text[seg.end :]
+
+
 def _text_similarity(a: str, b: str) -> float:
     """Semantic similarity. Uses embedder (if enabled) or SequenceMatcher fallback."""
     from dexora.server.engines.embedder import text_similarity
+
     return text_similarity(a, b)
 
 
@@ -316,9 +299,7 @@ async def compute_counterfactual(
     if not _llm.available:
         return {"error": "XAI_LLM_API_KEY not configured"}
     try:
-        row = await db.fetchrow(
-            "SELECT input_data,output_data FROM spans WHERE id=$1", span_id
-        )
+        row = await db.fetchrow("SELECT input_data,output_data FROM spans WHERE id=$1", span_id)
         if not row:
             return None
 
@@ -328,7 +309,9 @@ async def compute_counterfactual(
         engine = PerturbationEngine()
         segs = engine._segment(input_text, settings.xai_max_segments)
         if remove_segment_index < 0 or remove_segment_index >= len(segs):
-            return {"error": f"segment index {remove_segment_index} out of range (0-{len(segs) - 1})"}
+            return {
+                "error": f"segment index {remove_segment_index} out of range (0-{len(segs) - 1})"
+            }
 
         seg = segs[remove_segment_index]
         counterfactual_input = input_text[: seg.start] + input_text[seg.end :]
@@ -337,7 +320,11 @@ async def compute_counterfactual(
         similarity = _text_similarity(original_output, counterfactual_output)
         return {
             "span_id": str(span_id),
-            "removed_segment": {"text": seg.text, "index": remove_segment_index, "label": seg.label},
+            "removed_segment": {
+                "text": seg.text,
+                "index": remove_segment_index,
+                "label": seg.label,
+            },
             "original_output": original_output[:500],
             "counterfactual_output": counterfactual_output[:500],
             "similarity": round(similarity, 4),
@@ -400,38 +387,46 @@ async def compute_attribution(
     method: str = "perturbation",
     max_segments: int = 100,
 ) -> dict | None:
-    try:
-        async with _sem:
-            row = await db.fetchrow(
-                "SELECT input_data,output_data FROM spans WHERE id=$1", span_id
-            )
-            if not row:
-                return None
+    """Compute and store one attribution. None means the span does not exist; errors raise."""
+    async with _sem:
+        row = await db.fetchrow("SELECT input_data,output_data FROM spans WHERE id=$1", span_id)
+        if not row:
+            return None
 
-            engine = get_engine(method, db)
-            result = await engine.compute(
-                _load_field(row["input_data"]), _load_field(row["output_data"]), max_segments
-            )
+        engine = get_engine(method, db)
+        result = await engine.compute(
+            _load_field(row["input_data"]), _load_field(row["output_data"]), max_segments
+        )
 
-            attr_id = uuid.uuid4()
-            await db.execute(
-                "INSERT INTO attributions (id,span_id,method,input_segments,scores,confidence) VALUES ($1,$2,$3,$4,$5,$6)",
-                attr_id,
-                span_id,
-                result.method,
-                orjson.dumps(
-                    [{"text": s.text, "start": s.start, "end": s.end, "label": s.label} for s in result.segments]
-                ).decode(),
-                orjson.dumps(result.scores).decode(),
-                result.confidence,
-            )
-            log.info("attribution span=%s segs=%d conf=%.2f flags=%s", span_id, len(result.segments), result.confidence, result.flags)
-            return {
-                "id": str(attr_id),
-                "span_id": str(span_id),
-                "method": result.method,
-                "flags": result.flags,
-            }
-    except Exception as exc:
-        log.error("attribution computation failed for span=%s: %s", span_id, exc)
-        return None
+        attr_id = uuid.uuid4()
+        await db.execute(
+            """INSERT INTO attributions (id,span_id,method,input_segments,scores,confidence)
+               VALUES ($1,$2,$3,$4,$5,$6)""",
+            attr_id,
+            span_id,
+            result.method,
+            orjson.dumps(
+                [
+                    {
+                        "text": s.text,
+                        "start": s.start,
+                        "end": s.end,
+                        "label": s.label,
+                        "flags": result.flags,  # no flags column; the UI needs these
+                    }
+                    for s in result.segments
+                ]
+            ).decode(),
+            orjson.dumps(result.scores).decode(),
+            result.confidence,
+        )
+        log.info(
+            "attribution span=%s segs=%d flags=%s", span_id, len(result.segments), result.flags
+        )
+        return {
+            "id": str(attr_id),
+            "span_id": str(span_id),
+            "method": result.method,
+            "confidence": result.confidence,
+            "flags": result.flags,
+        }

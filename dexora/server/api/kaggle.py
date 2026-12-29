@@ -96,9 +96,7 @@ async def import_kaggle_attributions(
 
     for item in payload.attributions:
         try:
-            span_exists = await db.fetchval(
-                "SELECT 1 FROM spans WHERE id=$1", item.span_id
-            )
+            span_exists = await db.fetchval("SELECT 1 FROM spans WHERE id=$1", item.span_id)
             if not span_exists:
                 skipped += 1
                 errors.append(f"span {item.span_id} not found")

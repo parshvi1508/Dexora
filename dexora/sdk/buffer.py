@@ -1,52 +1,58 @@
-"""Thread-safe ring buffer. Fixed-size, circular overwrite when full."""
+"""Thread-safe bounded buffer. When full, the oldest item is dropped and counted."""
 
 from __future__ import annotations
 
 import threading
+from collections import OrderedDict
 from typing import Any
 
 
 class RingBuffer:
-    __slots__ = ("_cap", "_buf", "_wi", "_count", "_lock")
+    __slots__ = ("_cap", "_items", "_seq", "_dropped", "_lock")
 
     def __init__(self, capacity: int = 1024) -> None:
-        self._cap = capacity
-        self._buf: list[dict[str, Any] | None] = [None] * capacity
-        self._wi = 0
-        self._count = 0
+        self._cap = max(1, capacity)
+        self._items: OrderedDict[int, dict[str, Any]] = OrderedDict()
+        self._seq = 0
+        self._dropped = 0
         self._lock = threading.Lock()
 
     @property
     def size(self) -> int:
         with self._lock:
-            return self._count
+            return len(self._items)
 
     @property
     def capacity(self) -> int:
         return self._cap
 
+    @property
+    def dropped(self) -> int:
+        """Items lost because the buffer was full."""
+        return self._dropped
+
     def append(self, item: dict[str, Any]) -> bool:
+        """Add an item. Returns False when the oldest one had to be dropped for it."""
         with self._lock:
-            overwritten = self._count == self._cap and self._buf[self._wi] is not None
-            self._buf[self._wi] = item
-            self._wi = (self._wi + 1) % self._cap
-            if self._count < self._cap:
-                self._count += 1
-            return not overwritten
+            full = len(self._items) >= self._cap
+            if full:
+                self._items.popitem(last=False)
+                self._dropped += 1
+            self._items[self._seq] = item
+            self._seq += 1
+            return not full
+
+    def snapshot(self) -> list[tuple[int, dict[str, Any]]]:
+        """(key, item) pairs, oldest first. Items stay buffered until `remove(key)`."""
+        with self._lock:
+            return list(self._items.items())
+
+    def remove(self, key: int) -> None:
+        with self._lock:
+            self._items.pop(key, None)
 
     def drain(self) -> list[dict[str, Any]]:
         with self._lock:
-            if self._count == 0:
-                return []
-            if self._count < self._cap:
-                items = [x for x in self._buf[:self._wi] if x is not None]
-            else:
-                items = []
-                for i in range(self._cap):
-                    v = self._buf[(self._wi + i) % self._cap]
-                    if v is not None:
-                        items.append(v)
-            self._buf = [None] * self._cap
-            self._wi = 0
-            self._count = 0
+            items = list(self._items.values())
+            self._items.clear()
             return items

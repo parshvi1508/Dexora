@@ -1,6 +1,6 @@
 """Demo RAG agent: LangChain RetrievalQA with Dexora SDK tracing.
 
-Uses Groq free tier (Llama 3.1 8B) for LLM, sentence-transformers for
+Uses Groq free tier for the LLM (model from GROQ_MODEL), sentence-transformers for
 embeddings (all-MiniLM-L6-v2, 22MB), FAISS for retrieval.
 """
 
@@ -17,10 +17,9 @@ from langchain_community.vectorstores import FAISS
 from langchain_groq import ChatGroq
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from dexora.sdk.adapters.langchain import DexoraCallbackHandler
-
 logger = logging.getLogger(__name__)
 
+DEFAULT_MODEL = "openai/gpt-oss-20b"
 DOCUMENTS_DIR = Path(__file__).parent / "documents"
 
 
@@ -51,9 +50,11 @@ def build_vectorstore(chunks: list | None = None) -> FAISS:
     return FAISS.from_documents(chunks, embeddings)
 
 
-def build_chain(vectorstore: FAISS, dexora_handler: DexoraCallbackHandler) -> RetrievalQA:
+def build_chain(vectorstore: FAISS) -> RetrievalQA:
+    """Trace it with `chain.invoke(..., config={"callbacks": [handler]})`: callbacks given
+    there also reach the retriever and the LLM, constructor callbacks do not."""
     llm = ChatGroq(
-        model="qwen/qwen3.8-27b",
+        model=os.environ.get("GROQ_MODEL") or DEFAULT_MODEL,
         api_key=os.environ.get("GROQ_API_KEY", ""),
         temperature=0.1,
         max_tokens=512,
@@ -64,7 +65,6 @@ def build_chain(vectorstore: FAISS, dexora_handler: DexoraCallbackHandler) -> Re
         chain_type="stuff",
         retriever=retriever,
         return_source_documents=True,
-        callbacks=[dexora_handler],
     )
 
 

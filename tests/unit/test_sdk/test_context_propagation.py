@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -18,7 +18,9 @@ class TestContextPropagation:
         emitter = AsyncMock(spec=HttpEmitter)
         emitter.emit_batch.return_value = 1
         emitter.close.return_value = None
-        client = DexoraClient(emitter=emitter, agent_name="ctx", flush_threshold=100, scrub_pii=False)
+        client = DexoraClient(
+            emitter=emitter, agent_name="ctx", flush_threshold=100, scrub_pii=False
+        )
         spans: list[dict] = []
         orig = DexoraClient._add_span
 
@@ -34,8 +36,10 @@ class TestContextPropagation:
         async def inner() -> str:
             return "done"
 
-        with patch("dexora.sdk.core._default_client", client), \
-             patch.object(DexoraClient, "_add_span", spy):
+        with (
+            patch("dexora.sdk.core._default_client", client),
+            patch.object(DexoraClient, "_add_span", spy),
+        ):
             await outer()
 
         assert len(spans) == 2
@@ -51,7 +55,9 @@ class TestContextPropagation:
         emitter = AsyncMock(spec=HttpEmitter)
         emitter.emit_batch.return_value = 1
         emitter.close.return_value = None
-        client = DexoraClient(emitter=emitter, agent_name="ctx", flush_threshold=100, scrub_pii=False)
+        client = DexoraClient(
+            emitter=emitter, agent_name="ctx", flush_threshold=100, scrub_pii=False
+        )
         trace_ids: list[str] = []
 
         @trace(name="worker", span_type="chain")
@@ -75,7 +81,9 @@ class TestContextPropagation:
         emitter = AsyncMock(spec=HttpEmitter)
         emitter.emit_batch.return_value = 1
         emitter.close.return_value = None
-        client = DexoraClient(emitter=emitter, agent_name="ctx", flush_threshold=100, scrub_pii=False)
+        client = DexoraClient(
+            emitter=emitter, agent_name="ctx", flush_threshold=100, scrub_pii=False
+        )
 
         @trace(name="op", span_type="chain")
         async def op() -> None:
@@ -93,7 +101,9 @@ class TestContextPropagation:
         emitter = AsyncMock(spec=HttpEmitter)
         emitter.emit_batch.return_value = 1
         emitter.close.return_value = None
-        client = DexoraClient(emitter=emitter, agent_name="ctx", flush_threshold=100, scrub_pii=False)
+        client = DexoraClient(
+            emitter=emitter, agent_name="ctx", flush_threshold=100, scrub_pii=False
+        )
         spans: list[dict] = []
         orig = DexoraClient._add_span
 
@@ -113,8 +123,10 @@ class TestContextPropagation:
         async def level3() -> str:
             return "deep"
 
-        with patch("dexora.sdk.core._default_client", client), \
-             patch.object(DexoraClient, "_add_span", spy):
+        with (
+            patch("dexora.sdk.core._default_client", client),
+            patch.object(DexoraClient, "_add_span", spy),
+        ):
             await level1()
 
         assert len(spans) == 3

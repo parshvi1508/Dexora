@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import logging
+from collections.abc import Callable
 from typing import Any
 
-from dexora.sdk.core import DexoraClient, SpanContext, _current_span, get_client
-
-logger = logging.getLogger(__name__)
+from dexora.sdk.core import DexoraClient, SpanScope, get_client, instrument
+from dexora.sdk.payload import derive_qa
 
 
 class DexoraGraphTracer:
@@ -16,7 +15,7 @@ class DexoraGraphTracer:
     Usage:
         from dexora.sdk.adapters.langgraph import DexoraGraphTracer
         tracer = DexoraGraphTracer(agent_name="my_graph")
-        result = tracer.run(graph, input_data)
+        result = await tracer.run(graph, input_data)
     """
 
     def __init__(
@@ -31,65 +30,28 @@ class DexoraGraphTracer:
     def client(self) -> DexoraClient:
         return self._client or get_client()
 
-    async def run(self, graph: Any, input_data: dict[str, Any]) -> Any:
-        trace_id = self.client.start_trace()
-
-        root_span = SpanContext(
-            trace_id=trace_id,
-            name=self._agent_name,
-            span_type="chain",
-            input_data=_safe_truncate(input_data),
-        )
-        token = _current_span.set(root_span)
-
+    async def run(self, graph: Any, input_data: dict[str, Any], **kwargs: Any) -> Any:
+        """Run the graph in a span. Extra arguments such as `config` go to `ainvoke`."""
+        scope = SpanScope(self._agent_name, "chain", lambda: self.client)
+        scope.record("input_data", lambda: _as_dict(input_data, "input"))
         try:
-            result = await graph.ainvoke(input_data)
-            root_span.output_data = _safe_truncate(result)
-            self.client._add_span(trace_id, root_span)
-            self.client.end_trace(trace_id, "completed")
-            return result
-        except Exception as exc:
-            root_span.metadata["error"] = str(exc)
-            self.client._add_span(trace_id, root_span)
-            self.client.end_trace(trace_id, "failed")
+            with scope:
+                result = await graph.ainvoke(input_data, **kwargs)
+        except BaseException as exc:
+            scope.finish(exc)
             raise
-        finally:
-            _current_span.reset(token)
+        scope.record("output_data", lambda: _as_dict(result, "output"))
+        scope.finish(None, **derive_qa(input_data, result))
+        return result
 
-    def trace_node(self, node_name: str, node_type: str = "chain") -> Any:
-        """Returns a wrapper that traces a single graph node."""
+    def trace_node(self, node_name: str, node_type: str = "chain") -> Callable[..., Any]:
+        """Decorator that traces one graph node, sync or async."""
 
-        def wrapper(func: Any) -> Any:
-            async def traced(*args: Any, **kwargs: Any) -> Any:
-                parent = _current_span.get()
-                span = SpanContext(
-                    trace_id=parent.trace_id if parent else "",
-                    parent_span_id=parent.span_id if parent else None,
-                    name=node_name,
-                    span_type=node_type,
-                    input_data=_safe_truncate(kwargs or args),
-                )
-                tok = _current_span.set(span)
-                try:
-                    result = await func(*args, **kwargs)
-                    span.output_data = _safe_truncate(result)
-                    return result
-                except Exception as exc:
-                    span.metadata["error"] = str(exc)
-                    raise
-                finally:
-                    if parent and parent.trace_id:
-                        self.client._add_span(parent.trace_id, span)
-                    _current_span.reset(tok)
+        def wrapper(func: Callable[..., Any]) -> Callable[..., Any]:
+            return instrument(func, node_name, node_type, client=lambda: self.client)
 
-            return traced
         return wrapper
 
 
-def _safe_truncate(data: Any, max_len: int = 500) -> dict[str, Any]:
-    try:
-        if isinstance(data, dict):
-            return {k: repr(v)[:max_len] for k, v in data.items()}
-        return {"data": repr(data)[:max_len]}
-    except Exception:
-        return {"error": "truncation failed"}
+def _as_dict(value: Any, key: str) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {key: value}

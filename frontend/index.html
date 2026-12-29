@@ -3,73 +3,77 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Dexora — Agent Observability</title>
+  <!-- Second line of defence: no inline or third-party script can run. connect-src is open because config.js may name another API host. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' http: https: ws: wss:; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
+  <title>Dexora</title>
+  <link rel="icon" href="data:,">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/theme.css?v=2">
-  <link rel="stylesheet" href="css/components.css?v=2">
-  <link rel="stylesheet" href="css/views.css?v=2">
+  <link rel="stylesheet" href="css/theme.css?v=3">
+  <link rel="stylesheet" href="css/components.css?v=3">
+  <link rel="stylesheet" href="css/views.css?v=3">
 </head>
-<body>
+<body class="locked">
   <div id="app">
-    <!-- Ambient particles -->
     <canvas id="particle-canvas" aria-hidden="true"></canvas>
-
-    <!-- Toast notifications -->
     <div id="toast-container" aria-live="polite"></div>
 
-    <!-- Navigation -->
-    <nav id="nav">
+    <nav id="nav" aria-label="Main">
       <div class="nav-brand">
-        <div class="brand-diamond">
-          <span class="brand-icon">◈</span>
-        </div>
+        <div class="brand-diamond"><span class="brand-icon" aria-hidden="true">◈</span></div>
         <div class="brand-text-group">
           <span class="brand-text">DEXORA</span>
-          <span class="brand-sub">agent observability</span>
+          <span class="brand-sub">RAG answer checks</span>
         </div>
       </div>
       <div class="nav-links">
-        <a href="#/" class="nav-link active" data-view="traces">
-          <span class="nav-link-icon">⬡</span> Traces
-        </a>
-        <a href="#/drift" class="nav-link" data-view="drift">
-          <span class="nav-link-icon">◇</span> Drift
-        </a>
-        <a href="#/health" class="nav-link" data-view="health">
-          <span class="nav-link-icon">◎</span> Health
-        </a>
+        <a href="#/" class="nav-link" data-view="checks"><span class="nav-link-icon" aria-hidden="true">◈</span> Checks</a>
+        <a href="#/traces" class="nav-link" data-view="traces"><span class="nav-link-icon" aria-hidden="true">⬡</span> Traces</a>
+        <a href="#/health" class="nav-link" data-view="health"><span class="nav-link-icon" aria-hidden="true">◎</span> Health</a>
       </div>
       <div class="nav-status">
-        <span id="ws-indicator" class="status-dot disconnected"></span>
+        <span id="ws-indicator" class="status-dot disconnected" aria-hidden="true"></span>
         <span id="ws-label">offline</span>
+        <button id="btn-forget-key" class="btn btn-ghost" type="button">Forget key</button>
       </div>
     </nav>
 
-    <!-- Hero Landing -->
-    <section id="hero-landing" class="hero-section">
+    <!-- Key entry -->
+    <section id="key-screen" aria-labelledby="key-title">
+      <form id="key-form" class="key-card glass-panel">
+        <h1 id="key-title">Connect to Dexora</h1>
+        <p id="key-message" class="notice notice-warning hidden" role="alert"></p>
+        <label for="key-input">Admin key</label>
+        <input type="password" id="key-input" class="input-field" placeholder="dxr_..." autocomplete="off" spellcheck="false" required>
+        <button id="key-submit" class="btn btn-primary" type="submit">Connect</button>
+        <p class="key-hint">This is <code>DEXORA_ADMIN_KEY</code> from your <code>.env</code> file. To make another one:</p>
+        <pre tabindex="0"><code>docker compose exec api python -m dexora.server.cli create-key --scope admin --name me</code></pre>
+        <p class="key-hint">The key stays in this tab and is removed when you close it.</p>
+      </form>
+    </section>
+
+    <!-- Hero, on the Checks page only -->
+    <section id="hero-landing" class="hero-section" aria-label="Overview">
       <div class="hero-bg-wrap">
-        <img src="../assets/AETHERIA4.png" alt="" class="hero-bg-img" loading="eager">
+        <img src="../assets/web/AETHERIA4.webp" alt="" class="hero-bg-img" loading="lazy">
         <div class="hero-bg-overlay"></div>
       </div>
       <div class="hero-content">
-        <div class="hero-badge">AI Agent Observability Platform</div>
-        <h1 class="hero-title">
-          <span class="hero-title-line">Observe the</span>
-          <span class="hero-title-accent">Unseen Dimensions</span>
-          <span class="hero-title-line">of AI</span>
-        </h1>
-        <p class="hero-desc">XAI attribution engine · drift detection · real-time trace streaming</p>
+        <p class="hero-title">
+          <span class="hero-title-line">See which claims</span>
+          <span class="hero-title-accent">your documents do not support</span>
+        </p>
         <div class="hero-stats">
           <div class="hero-stat">
-            <span class="hero-stat-value" id="hero-trace-count">—</span>
-            <span class="hero-stat-label">Traces</span>
+            <span class="hero-stat-value" id="hero-flagged-count">—</span>
+            <span class="hero-stat-label">Unsupported</span>
           </div>
           <div class="hero-stat-divider"></div>
           <div class="hero-stat">
-            <span class="hero-stat-value" id="hero-agent-count">—</span>
-            <span class="hero-stat-label">Agents</span>
+            <span class="hero-stat-value" id="hero-trace-count">—</span>
+            <span class="hero-stat-label">Traces</span>
           </div>
           <div class="hero-stat-divider"></div>
           <div class="hero-stat">
@@ -78,215 +82,148 @@
           </div>
         </div>
       </div>
-      <div class="hero-scroll-hint">
-        <span>↓</span>
-      </div>
     </section>
 
-    <!-- Main content area -->
     <main id="main">
-      <!-- Trace List View -->
-      <section id="view-traces" class="view active">
-        <div class="view-banner">
-          <img src="../assets/AETHERIA1.png" alt="" class="view-banner-img" loading="lazy">
+      <section id="view-checks" class="view">
+        <div class="view-body">
+          <h1 class="view-title" tabindex="-1">Checks</h1>
+          <div id="judge-banner"></div>
+          <div id="check-filters" class="count-tiles" role="group" aria-label="Filter by result"></div>
+          <form id="check-filter-form" class="view-controls" role="search">
+            <div class="search-wrap">
+              <span class="search-icon" aria-hidden="true">⌕</span>
+              <input type="search" id="filter-check-agent" aria-label="Filter by exact agent name" placeholder="Agent name (exact)" class="input-field">
+            </div>
+            <button type="submit" class="btn btn-secondary">Filter</button>
+            <button type="button" id="btn-refresh-checks" class="btn btn-ghost">↻ Refresh</button>
+          </form>
+          <div id="check-state"></div>
+          <ul id="check-list" class="check-list"></ul>
+          <div class="pagination">
+            <button id="btn-more-checks" type="button" class="btn btn-secondary hidden">Load more</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-check" class="view">
+        <div class="view-banner view-banner-sm">
+          <img src="../assets/web/AETHERIA5.webp" alt="" class="view-banner-img" loading="lazy">
           <div class="view-banner-overlay"></div>
           <div class="view-banner-content">
-            <h1>Agent Traces</h1>
-            <p class="view-banner-desc">Energy streams flowing between dimensional nodes</p>
+            <a href="#/" class="btn btn-ghost btn-back">← Checks</a>
+            <h1 tabindex="-1">Check</h1>
+          </div>
+        </div>
+        <div id="check-detail" class="view-body"></div>
+      </section>
+
+      <section id="view-traces" class="view">
+        <div class="view-banner">
+          <img src="../assets/web/AETHERIA1.webp" alt="" class="view-banner-img" loading="lazy">
+          <div class="view-banner-overlay"></div>
+          <div class="view-banner-content">
+            <h1 tabindex="-1">Traces</h1>
+            <p class="view-banner-desc">Every recorded run of your agents</p>
           </div>
         </div>
         <div class="view-body">
-          <div class="view-controls">
+          <form id="trace-filter-form" class="view-controls" role="search">
             <div class="search-wrap">
-              <span class="search-icon">⌕</span>
-              <input type="text" id="filter-agent" placeholder="Filter by agent..." class="input-field">
+              <span class="search-icon" aria-hidden="true">⌕</span>
+              <input type="search" id="filter-trace-agent" aria-label="Filter by exact agent name" placeholder="Agent name (exact)" class="input-field">
             </div>
-            <button id="btn-refresh" class="btn btn-ghost">↻ Refresh</button>
-          </div>
-          <div id="trace-table-wrap" class="table-wrap glass-panel">
-            <table id="trace-table" class="data-table">
+            <button type="submit" class="btn btn-secondary">Filter</button>
+            <button type="button" id="btn-refresh-traces" class="btn btn-ghost">↻ Refresh</button>
+          </form>
+          <p id="trace-total" class="empty-hint"></p>
+          <div class="table-wrap glass-panel">
+            <table id="trace-table" class="data-table hidden">
               <thead>
                 <tr>
                   <th>Status</th>
                   <th>Agent</th>
                   <th>Trace ID</th>
                   <th>Duration</th>
-                  <th>Tokens</th>
-                  <th>Model</th>
+                  <th class="col-optional">Tokens</th>
+                  <th class="col-optional">Model</th>
                   <th>Time</th>
                 </tr>
               </thead>
               <tbody id="trace-tbody"></tbody>
             </table>
-            <div id="trace-empty" class="empty-state hidden">
-              <div class="empty-scene">
-                <img src="../assets/AETHERIA8.png" alt="" class="empty-scene-img" loading="lazy">
-                <div class="empty-scene-overlay"></div>
-              </div>
-              <div class="empty-icon-wrap">
-                <span class="empty-icon-glyph">⬡</span>
-              </div>
-              <p>No traces found</p>
-              <p class="empty-hint">Ingest traces via the SDK to see them here</p>
-            </div>
-            <div id="trace-loading" class="loading-state hidden">
-              <div class="spinner"></div>
-              <p>Loading traces...</p>
-            </div>
+            <div id="trace-state"></div>
           </div>
-          <div id="trace-pagination" class="pagination">
-            <button id="btn-load-more" class="btn btn-secondary hidden">Load More</button>
+          <div class="pagination">
+            <button id="btn-more-traces" type="button" class="btn btn-secondary hidden">Load more</button>
           </div>
         </div>
       </section>
 
-      <!-- Trace Detail View -->
       <section id="view-detail" class="view">
         <div class="view-banner view-banner-sm">
-          <img src="../assets/AETHERIA7.png" alt="" class="view-banner-img" loading="lazy">
+          <img src="../assets/web/AETHERIA7.webp" alt="" class="view-banner-img" loading="lazy">
           <div class="view-banner-overlay"></div>
           <div class="view-banner-content">
-            <button id="btn-back-traces" class="btn btn-ghost btn-back">← Back</button>
-            <h1 id="detail-title">Trace Detail</h1>
+            <a href="#/traces" class="btn btn-ghost btn-back">← Traces</a>
+            <h1 id="detail-title" tabindex="-1">Trace</h1>
           </div>
         </div>
-        <div class="view-body">
-          <div id="detail-meta" class="detail-meta"></div>
-          <div id="detail-spans" class="spans-container glass-panel">
-            <h2>Spans</h2>
-            <div id="span-waterfall" class="waterfall"></div>
-          </div>
-        </div>
+        <div id="trace-detail" class="view-body"></div>
       </section>
 
-      <!-- Attribution View -->
       <section id="view-attribution" class="view">
         <div class="view-banner view-banner-sm">
-          <img src="../assets/AETHERIA5.png" alt="" class="view-banner-img" loading="lazy">
+          <img src="../assets/web/AETHERIA5.webp" alt="" class="view-banner-img" loading="lazy">
           <div class="view-banner-overlay"></div>
           <div class="view-banner-content">
-            <button id="btn-back-detail" class="btn btn-ghost btn-back">← Back</button>
-            <h1>Attribution Analysis</h1>
+            <button id="btn-back-detail" type="button" class="btn btn-ghost btn-back">← Back</button>
+            <h1 tabindex="-1">Attribution <span class="badge badge-warning">experimental</span></h1>
           </div>
         </div>
         <div class="view-body">
-          <div id="attr-content">
-            <div id="attr-loading" class="loading-state hidden">
-              <div class="spinner"></div>
-              <p>Computing attribution...</p>
-            </div>
-            <div id="attr-empty" class="empty-state hidden">
-              <div class="empty-scene">
-                <img src="../assets/AETHERIA5.png" alt="" class="empty-scene-img" loading="lazy">
-                <div class="empty-scene-overlay"></div>
-              </div>
-              <div class="empty-icon-wrap">
-                <span class="empty-icon-glyph">◈</span>
-              </div>
-              <p>Attribution not yet computed</p>
-              <button id="btn-compute-attr" class="btn btn-primary">Compute Now</button>
-            </div>
-            <div id="attr-result" class="hidden">
-              <div id="attr-badges" class="badge-row"></div>
-              <div id="attr-influence" class="attr-panel influence-panel hidden"></div>
-              <div class="attr-grid">
-                <div class="attr-panel glass-panel">
-                  <h3>Input Heatmap</h3>
-                  <p class="attr-hint">Click a segment for counterfactual replay</p>
-                  <div id="attr-heatmap" class="heatmap"></div>
-                </div>
-                <div class="attr-panel glass-panel">
-                  <h3>Segment Scores</h3>
-                  <div id="attr-bars" class="bar-chart"></div>
-                </div>
-              </div>
-              <div id="attr-counterfactual" class="attr-panel cf-panel hidden"></div>
-            </div>
-          </div>
+          <p class="attr-hint attr-intro">Estimates how much each part of the prompt changed the output. Its accuracy has not been measured, so use it as a hint only.</p>
+          <div id="attr-content"></div>
         </div>
       </section>
 
-      <!-- Drift View -->
-      <section id="view-drift" class="view">
-        <div class="view-banner">
-          <img src="../assets/AETHERIA6.png" alt="" class="view-banner-img" loading="lazy">
-          <div class="view-banner-overlay"></div>
-          <div class="view-banner-content">
-            <h1>Drift Detection</h1>
-            <p class="view-banner-desc">Tracking dimensional shifts across agent landscapes</p>
-          </div>
-        </div>
-        <div class="view-body">
-          <div class="view-controls">
-            <div class="search-wrap">
-              <span class="search-icon">⌕</span>
-              <input type="text" id="drift-agent-input" placeholder="Agent name..." class="input-field">
-            </div>
-            <button id="btn-check-drift" class="btn btn-primary">Check</button>
-          </div>
-          <div id="drift-content">
-            <div id="drift-empty" class="empty-state">
-              <div class="empty-scene">
-                <img src="../assets/AETHERIA3.png" alt="" class="empty-scene-img" loading="lazy">
-                <div class="empty-scene-overlay"></div>
-              </div>
-              <div class="empty-icon-wrap">
-                <span class="empty-icon-glyph">◇</span>
-              </div>
-              <p>Enter an agent name to check drift status</p>
-            </div>
-            <div id="drift-result" class="hidden"></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Health View -->
       <section id="view-health" class="view">
         <div class="view-banner">
-          <img src="../assets/AETHERIA2.png" alt="" class="view-banner-img" loading="lazy">
+          <img src="../assets/web/AETHERIA2.webp" alt="" class="view-banner-img" loading="lazy">
           <div class="view-banner-overlay"></div>
           <div class="view-banner-content">
-            <h1>System Health</h1>
-            <p class="view-banner-desc">The grand citadel — monitoring all connected realms</p>
+            <h1 tabindex="-1">Health</h1>
+            <p class="view-banner-desc">API, database and Redis</p>
           </div>
         </div>
         <div class="view-body">
           <div id="health-cards" class="health-grid"></div>
-          <div id="health-metrics" class="metrics-section glass-panel">
-            <h2>Endpoint Metrics</h2>
-            <div id="metrics-table-wrap"></div>
+          <div class="metrics-section glass-panel">
+            <h2>Endpoint metrics</h2>
+            <div id="metrics-table-wrap" class="table-wrap"></div>
           </div>
         </div>
       </section>
     </main>
 
-    <!-- Scenic footer -->
     <footer id="footer">
       <div class="footer-scene">
-        <img src="../assets/AETHERIA1.png" alt="" class="footer-panorama" loading="lazy">
+        <img src="../assets/web/AETHERIA1.webp" alt="" class="footer-panorama" loading="lazy">
         <div class="footer-scene-overlay"></div>
       </div>
       <div class="footer-content">
-        <div class="footer-brand-group">
-          <span class="footer-brand">◈ DEXORA</span>
-          <span class="footer-tagline">observing the unseen dimensions of AI</span>
-        </div>
+        <span class="footer-brand">◈ DEXORA</span>
         <div class="footer-links">
-          <span class="footer-link">SDK</span>
-          <span class="footer-divider">·</span>
-          <span class="footer-link">API Docs</span>
-          <span class="footer-divider">·</span>
-          <span class="footer-link">GitHub</span>
+          <a id="link-docs" class="footer-link" href="/docs">API docs</a>
+          <span class="footer-divider" aria-hidden="true">·</span>
+          <a class="footer-link" href="https://github.com/parshvi1508/Dexora" rel="noopener">GitHub</a>
         </div>
       </div>
     </footer>
   </div>
 
+  <noscript>Dexora needs JavaScript.</noscript>
   <script src="config.js"></script>
-  <script type="module" src="js/components.js"></script>
-  <script type="module" src="js/api.js"></script>
-  <script type="module" src="js/router.js"></script>
-  <script type="module" src="js/views.js"></script>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

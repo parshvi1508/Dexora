@@ -32,41 +32,102 @@ _LEVELS = {
 _REASONING_PATTERNS = [
     r"\bcompare\b.*\b(and|vs|versus)\b",
     r"\bexplain\b.*\b(why|how|difference)\b",
-    r"\banalyze\b", r"\boptimize\b", r"\btrade-?off\b",
-    r"\barchitect(ure)?\b", r"\bimplement\b", r"\bdebug\b",
-    r"\bperformance\b", r"\bconcurren(t|cy)\b",
-    r"\bdistributed\b", r"\bscalab(le|ility)\b",
-    r"\bstep[- ]by[- ]step\b", r"\breason(ing)?\b",
+    r"\banalyze\b",
+    r"\boptimize\b",
+    r"\btrade-?off\b",
+    r"\barchitect(ure)?\b",
+    r"\bimplement\b",
+    r"\bdebug\b",
+    r"\bperformance\b",
+    r"\bconcurren(t|cy)\b",
+    r"\bdistributed\b",
+    r"\bscalab(le|ility)\b",
+    r"\bstep[- ]by[- ]step\b",
+    r"\breason(ing)?\b",
 ]
 
 _CODE_INDICATORS = [
-    r"```", r"def\s+\w+\(", r"class\s+\w+[:(]",
-    r"function\s+\w+\(", r"import\s+\w+", r"const\s+\w+\s*=",
-    r"SELECT\s+.*\s+FROM\b", r"\bfor\s+\w+\s+in\b",
-    r"->", r"=>", r"\{\s*\}", r"\w+\.\w+\(",
+    r"```",
+    r"def\s+\w+\(",
+    r"class\s+\w+[:(]",
+    r"function\s+\w+\(",
+    r"import\s+\w+",
+    r"const\s+\w+\s*=",
+    r"SELECT\s+.*\s+FROM\b",
+    r"\bfor\s+\w+\s+in\b",
+    r"->",
+    r"=>",
+    r"\{\s*\}",
+    r"\w+\.\w+\(",
 ]
 
 _MULTI_HOP = [
-    r"\bfirst\b.*\bthen\b", r"\bstep\s*\d+\b",
-    r"\bfinally\b", r"\bafter\s+that\b",
-    r"\bnext\b.*\bthen\b", r"\bsequentially\b",
+    r"\bfirst\b.*\bthen\b",
+    r"\bstep\s*\d+\b",
+    r"\bfinally\b",
+    r"\bafter\s+that\b",
+    r"\bnext\b.*\bthen\b",
+    r"\bsequentially\b",
 ]
 
 _JARGON = {
-    "kubernetes", "microservices", "idempotent", "serialization",
-    "polymorphism", "middleware", "latency", "throughput",
-    "sharding", "replication", "consensus", "vectorization",
-    "backpropagation", "gradient", "tokenizer", "embedding",
-    "convolution", "transformer", "attention", "normalization",
-    "deadlock", "mutex", "semaphore", "coroutine",
-    "asyncio", "concurrency", "parallelism", "scalability",
-    "distributed", "microservice", "orchestration", "containerization",
-    "observability", "telemetry", "idempotency", "eventual",
-    "consistency", "partitioning", "quorum", "linearizability",
-    "mvcc", "isolation", "raft", "paxos", "crdt",
-    "websocket", "grpc", "protobuf", "kafka",
-    "redis", "postgresql", "elasticsearch", "caching",
-    "pagination", "indexing", "b-tree", "lsm",
+    "kubernetes",
+    "microservices",
+    "idempotent",
+    "serialization",
+    "polymorphism",
+    "middleware",
+    "latency",
+    "throughput",
+    "sharding",
+    "replication",
+    "consensus",
+    "vectorization",
+    "backpropagation",
+    "gradient",
+    "tokenizer",
+    "embedding",
+    "convolution",
+    "transformer",
+    "attention",
+    "normalization",
+    "deadlock",
+    "mutex",
+    "semaphore",
+    "coroutine",
+    "asyncio",
+    "concurrency",
+    "parallelism",
+    "scalability",
+    "distributed",
+    "microservice",
+    "orchestration",
+    "containerization",
+    "observability",
+    "telemetry",
+    "idempotency",
+    "eventual",
+    "consistency",
+    "partitioning",
+    "quorum",
+    "linearizability",
+    "mvcc",
+    "isolation",
+    "raft",
+    "paxos",
+    "crdt",
+    "websocket",
+    "grpc",
+    "protobuf",
+    "kafka",
+    "redis",
+    "postgresql",
+    "elasticsearch",
+    "caching",
+    "pagination",
+    "indexing",
+    "b-tree",
+    "lsm",
 }
 
 
@@ -114,13 +175,21 @@ class ComplexityClassifier:
         features["code_presence"] = code_score
 
         multi_hop_hits = sum(len(p.findall(text)) for p in self._multi_hop_rx)
-        hop_score = 1.5 if multi_hop_hits >= 3 else (1.0 if multi_hop_hits >= 2 else (0.5 if multi_hop_hits >= 1 else 0.0))
+        hop_score = (
+            1.5
+            if multi_hop_hits >= 3
+            else (1.0 if multi_hop_hits >= 2 else (0.5 if multi_hop_hits >= 1 else 0.0))
+        )
         pts += hop_score
         features["multi_hop"] = hop_score
 
         lower_words = {w.lower().strip(".,;:!?()[]{}\"'") for w in words}
         jargon_count = len(lower_words & _JARGON)
-        jargon_score = 2.0 if jargon_count >= 4 else (1.5 if jargon_count >= 3 else (0.5 if jargon_count >= 1 else 0.0))
+        jargon_score = (
+            2.0
+            if jargon_count >= 4
+            else (1.5 if jargon_count >= 3 else (0.5 if jargon_count >= 1 else 0.0))
+        )
         pts += jargon_score
         features["domain_specificity"] = jargon_score
 
@@ -129,7 +198,18 @@ class ComplexityClassifier:
         pts += q_score
         features["question_count"] = q_score
 
-        if wc > 15 and any(p in text.lower() for p in ["how would you", "how do you", "what are the", "compare", "tradeoff", "trade-off", "pros and cons"]):
+        if wc > 15 and any(
+            p in text.lower()
+            for p in [
+                "how would you",
+                "how do you",
+                "what are the",
+                "compare",
+                "tradeoff",
+                "trade-off",
+                "pros and cons",
+            ]
+        ):
             design_score = 1.0
         else:
             design_score = 0.0
@@ -149,11 +229,13 @@ class ComplexityClassifier:
         lv, model = _LEVELS[s]
         log.debug(
             "classify: score=%d level=%s model=%s words=%d pts=%.1f",
-            s, lv, model, wc, pts,
+            s,
+            lv,
+            model,
+            wc,
+            pts,
         )
-        return ClassificationResult(
-            s, lv, model, features if self._detailed else None
-        )
+        return ClassificationResult(s, lv, model, features if self._detailed else None)
 
     def classify_detailed(self, text: str) -> ClassificationResult:
         """Always return feature breakdown regardless of detailed flag."""

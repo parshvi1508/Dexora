@@ -6,19 +6,14 @@ Uses mocked DB/Redis to avoid real service dependencies.
 
 from __future__ import annotations
 
-import asyncio
-import uuid
-from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock, patch
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from dexora.sdk.buffer import RingBuffer
-from dexora.sdk.core import DexoraClient, SpanContext, _current_span, trace
+from dexora.sdk.core import DexoraClient, SpanContext, trace
 from dexora.sdk.emitter import HttpEmitter
 from dexora.server.pipeline import (
-    DLQ_KEY,
-    _process_trace,
     _should_attribute,
     _with_retry,
     purge_dlq,
@@ -35,8 +30,10 @@ class TestSDKToEmitter:
         emitter.close.return_value = None
 
         client = DexoraClient(
-            emitter=emitter, agent_name="test-agent",
-            flush_threshold=1, scrub_pii=False,
+            emitter=emitter,
+            agent_name="test-agent",
+            flush_threshold=1,
+            scrub_pii=False,
         )
 
         @trace(name="mock_step", span_type="chain")
@@ -58,8 +55,10 @@ class TestSDKToEmitter:
         emitter.close.return_value = None
 
         client = DexoraClient(
-            emitter=emitter, agent_name="nested-agent",
-            flush_threshold=10, scrub_pii=False,
+            emitter=emitter,
+            agent_name="nested-agent",
+            flush_threshold=10,
+            scrub_pii=False,
         )
 
         @trace(name="outer", span_type="chain")
@@ -83,8 +82,10 @@ class TestSDKToEmitter:
         emitter.close.return_value = None
 
         client = DexoraClient(
-            emitter=emitter, agent_name="error-agent",
-            flush_threshold=10, scrub_pii=False,
+            emitter=emitter,
+            agent_name="error-agent",
+            flush_threshold=10,
+            scrub_pii=False,
         )
 
         @trace(name="failing", span_type="tool_call")
@@ -108,8 +109,10 @@ class TestRingBufferFailover:
         emitter.close.return_value = None
 
         client = DexoraClient(
-            emitter=emitter, agent_name="failover-agent",
-            flush_threshold=1, scrub_pii=False,
+            emitter=emitter,
+            agent_name="failover-agent",
+            flush_threshold=1,
+            scrub_pii=False,
         )
 
         tid = client.start_trace()
@@ -131,7 +134,9 @@ class TestAttributionHeuristic:
         assert _should_attribute({"status": "completed", "tool_call_count": 5}) is True
 
     def test_few_tool_calls_sampled(self) -> None:
-        results = [_should_attribute({"status": "completed", "tool_call_count": 1}) for _ in range(1000)]
+        results = [
+            _should_attribute({"status": "completed", "tool_call_count": 1}) for _ in range(1000)
+        ]
         rate = sum(results) / len(results)
         assert 0.03 < rate < 0.25
 
@@ -170,7 +175,11 @@ class TestDLQPurge:
         redis.client.llen.return_value = 2
 
         old_entry = '{"task_type":"attribution","payload":{},"error":"fail","attempts":3,"last_attempt_at":"2020-01-01T00:00:00+00:00"}'
-        new_entry = '{"task_type":"attribution","payload":{},"error":"fail","attempts":3,"last_attempt_at":"' + datetime.now(timezone.utc).isoformat() + '"}'
+        new_entry = (
+            '{"task_type":"attribution","payload":{},"error":"fail","attempts":3,"last_attempt_at":"'
+            + datetime.now(UTC).isoformat()
+            + '"}'
+        )
         redis.client.lpop.side_effect = [old_entry, new_entry, None]
 
         purged = await purge_dlq(redis)

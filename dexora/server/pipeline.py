@@ -12,14 +12,13 @@ import asyncio
 import logging
 import random
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import orjson
 
 from dexora.server.core.config import settings
 from dexora.server.core.db import DatabasePool
 from dexora.server.core.redis import RedisClient
-from dexora.server.core.tasks import TaskRunner
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +36,7 @@ async def _with_retry(coro_fn, max_retries: int = MAX_RETRIES, base_delay: float
         except Exception as e:
             if attempt == max_retries:
                 raise
-            delay = base_delay * (2 ** attempt)
+            delay = base_delay * (2**attempt)
             log.warning("retry attempt %d/%d: %s (wait %.1fs)", attempt + 1, max_retries, e, delay)
             await asyncio.sleep(delay)
 
@@ -54,7 +53,8 @@ def _should_attribute(trace_row: dict) -> bool:
 async def _process_trace(db: DatabasePool, redis: RedisClient, trace_id: str) -> None:
     row = await db.fetchrow(
         """SELECT t.id, t.agent_name, t.status,
-                  (SELECT COUNT(*) FROM spans s WHERE s.trace_id=t.id AND s.span_type='tool_call') AS tool_call_count
+                  (SELECT COUNT(*) FROM spans s
+                   WHERE s.trace_id=t.id AND s.span_type='tool_call') AS tool_call_count
            FROM traces t WHERE t.id=$1""",
         uuid.UUID(trace_id),
     )
@@ -69,22 +69,31 @@ async def _process_trace(db: DatabasePool, redis: RedisClient, trace_id: str) ->
 
     if _should_attribute(trace_data):
         spans = await db.fetch(
-            "SELECT id FROM spans WHERE trace_id=$1 AND input_data IS NOT NULL AND output_data IS NOT NULL",
+            """SELECT id FROM spans
+               WHERE trace_id=$1 AND input_data IS NOT NULL AND output_data IS NOT NULL""",
             row["id"],
         )
         from dexora.server.engines.xai import compute_attribution
+
         for span_row in spans:
             try:
                 result = await _with_retry(
                     lambda sid=span_row["id"]: compute_attribution(
-                        db=db, span_id=sid, method=settings.xai_default_method,
+                        db=db,
+                        span_id=sid,
+                        method=settings.xai_default_method,
                     )
                 )
                 if result:
                     await redis.publish("attribution:ready", result)
             except Exception as exc:
                 log.error("attribution failed for span %s: %s", span_row["id"], exc)
-                await _push_dlq(redis, "attribution", {"span_id": str(span_row["id"]), "trace_id": trace_id}, str(exc))
+                await _push_dlq(
+                    redis,
+                    "attribution",
+                    {"span_id": str(span_row["id"]), "trace_id": trace_id},
+                    str(exc),
+                )
 
     try:
         attr_rows = await db.fetch(
@@ -93,26 +102,29 @@ async def _process_trace(db: DatabasePool, redis: RedisClient, trace_id: str) ->
                WHERE s.trace_id=$1""",
             row["id"],
         )
-        if attr_rows:
-            all_scores = []
-            for ar in attr_rows:
-                raw = ar["scores"]
-                scores = orjson.loads(raw) if isinstance(raw, (str, bytes)) else (raw or [])
-                all_scores.extend(scores)
-            if all_scores:
+        # The baseline is per attribution, so compare each one alone, never joined together.
+        for ar in attr_rows:
+            raw = ar["scores"]
+            scores = orjson.loads(raw) if isinstance(raw, (str, bytes)) else (raw or [])
+            if scores:
                 from dexora.server.engines.drift import check_drift
-                await check_drift(db, row["agent_name"], all_scores, settings.drift_kl_threshold, redis=redis)
+
+                await check_drift(
+                    db, row["agent_name"], scores, settings.drift_kl_threshold, redis=redis
+                )
     except Exception as exc:
         log.error("drift check failed for trace %s: %s", trace_id, exc)
 
 
-async def _push_dlq(redis: RedisClient, task_type: str, payload: dict, error: str, attempts: int = MAX_RETRIES) -> None:
+async def _push_dlq(
+    redis: RedisClient, task_type: str, payload: dict, error: str, attempts: int = MAX_RETRIES
+) -> None:
     entry = {
         "task_type": task_type,
         "payload": payload,
         "error": error,
         "attempts": attempts,
-        "last_attempt_at": datetime.now(timezone.utc).isoformat(),
+        "last_attempt_at": datetime.now(UTC).isoformat(),
     }
     await redis.push_dlq(DLQ_KEY, entry)
     log.warning("DLQ push: type=%s payload=%s", task_type, payload)
@@ -150,12 +162,12 @@ async def purge_dlq(redis: RedisClient) -> int:
     if not redis.available:
         return 0
     purged = 0
-    cutoff = datetime.now(timezone.utc).timestamp() - (DLQ_PURGE_DAYS * 86400)
+    cutoff = datetime.now(UTC).timestamp() - (DLQ_PURGE_DAYS * 86400)
     length = await redis.client.llen(DLQ_KEY)
     keep: list[str] = []
     for _ in range(length):
         raw = await redis.client.lpop(DLQ_KEY)
-        if not raw:
+        if not isinstance(raw, (str, bytes)):
             break
         try:
             entry = orjson.loads(raw)

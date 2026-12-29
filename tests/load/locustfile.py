@@ -8,12 +8,23 @@ Users:
 
 from __future__ import annotations
 
+import os
 import random
 import string
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from locust import HttpUser, between, constant_pacing, task
+from locust import HttpUser as BaseUser
+from locust import between, constant_pacing, task
+
+
+class HttpUser(BaseUser):
+    """Sends DEXORA_API_KEY (an admin key) with every request."""
+
+    abstract = True
+
+    def on_start(self) -> None:
+        self.client.headers["X-API-Key"] = os.environ.get("DEXORA_API_KEY", "")
 
 
 class TraceIngestionUser(HttpUser):
@@ -24,7 +35,7 @@ class TraceIngestionUser(HttpUser):
     def _make_trace(self) -> dict:
         trace_id = str(uuid.uuid4())
         span_id = str(uuid.uuid4())
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         return {
             "id": trace_id,
             "agent_name": f"load_agent_{uuid.uuid4().hex[:6]}",
@@ -75,7 +86,8 @@ class TraceIngestionUser(HttpUser):
         texts = [
             "explain distributed systems",
             "hello",
-            "describe the architecture of a large-scale ML pipeline with real-time inference, " * 10,
+            "describe the architecture of a large-scale ML pipeline with real-time inference, "
+            * 10,
             "simple math: 2+2",
         ]
         self.client.get(
@@ -134,7 +146,7 @@ class MalformedPayloadUser(HttpUser):
 
     @task(1)
     def oversized_metadata(self) -> None:
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         self.client.post(
             "/api/v1/traces/ingest",
             json={
@@ -151,7 +163,7 @@ class MalformedPayloadUser(HttpUser):
     @task(1)
     def unicode_bomb(self) -> None:
         evil = "\u0000" * 100 + "agent" + "﻿" * 50
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         self.client.post(
             "/api/v1/traces/ingest",
             json={
