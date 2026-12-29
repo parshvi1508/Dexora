@@ -1,8 +1,17 @@
 """Tests for drift detection engine: core + edge cases per SPEC 06."""
 
+from unittest.mock import AsyncMock
+
+import orjson
 import pytest
 
-from dexora.server.engines.drift import DriftDetector
+from dexora.server.engines.drift import (
+    BASELINE_BINS,
+    DriftDetector,
+    check_drift,
+    compute_baseline,
+    rebin,
+)
 
 
 class TestDriftDetector:
@@ -18,13 +27,18 @@ class TestDriftDetector:
 
     def test_empty_distributions(self) -> None:
         d = DriftDetector()
-        kl = d.kl_divergence([], [])
-        assert kl == 0.0
+        assert d.kl_divergence([], []) is None
+        assert d.is_drifting([], [0.5, 0.5]) == (False, None)
 
     def test_mismatched_lengths(self) -> None:
         d = DriftDetector()
-        kl = d.kl_divergence([0.5, 0.5], [0.33, 0.33, 0.34])
-        assert kl == 0.0
+        assert d.kl_divergence([0.5, 0.5], [0.25] * 4) == pytest.approx(0.0, abs=1e-6)
+        drifting, kl = d.is_drifting([0.9, 0.1], [0.05, 0.05, 0.1, 0.8])
+        assert drifting is True
+        assert kl > 1.0
+
+    def test_single_segment_is_not_comparable(self) -> None:
+        assert DriftDetector().kl_divergence([1.0], [0.5, 0.5]) is None
 
     def test_is_drifting_true(self) -> None:
         d = DriftDetector(threshold=0.1)
@@ -63,8 +77,7 @@ class TestDriftEdgeCases:
 
     def test_all_zeros(self) -> None:
         d = DriftDetector()
-        kl = d.kl_divergence([0.0, 0.0], [0.0, 0.0])
-        assert kl >= 0.0
+        assert d.kl_divergence([0.0, 0.0], [0.0, 0.0]) is None
 
     def test_large_distribution_10k(self) -> None:
         """10K elements should compute in <1s."""
@@ -96,3 +109,33 @@ class TestDriftEdgeCases:
         drifting, kl = d.is_drifting(p, q)
         if kl > 2.0:
             assert drifting is True
+
+
+class TestRebin:
+    def test_exact_and_mass_preserving(self) -> None:
+        assert rebin([1.0, 0.0], 4) == [0.5, 0.5, 0.0, 0.0]
+        assert rebin([1.0, 2.0, 3.0, 4.0], 2) == [3.0, 7.0]
+        assert rebin([1.0, 1.0, 1.0], 2) == pytest.approx([1.5, 1.5])
+        assert sum(rebin([0.1, 0.2, 0.3, 0.15, 0.25], 7)) == pytest.approx(1.0)
+
+
+class TestDatabasePaths:
+    async def test_not_measured_is_not_zero(self) -> None:
+        db = AsyncMock()
+        db.fetchrow.return_value = None
+        assert await check_drift(db, "a", [0.5, 0.5]) == (False, None)
+        db.fetchrow.return_value = {"attribution_distribution": {"distribution": [0.5, 0.5]}}
+        assert await check_drift(db, "a", [0.0, 0.0]) == (False, None)
+        db.fetchrow.side_effect = RuntimeError("db down")
+        assert await check_drift(db, "a", [0.5, 0.5]) == (False, None)
+
+    async def test_baseline_mixes_lengths(self) -> None:
+        db = AsyncMock()
+        db.fetch.return_value = [{"scores": "[1, 0]"}, {"scores": [2, 2, 0, 0]}, {"scores": [0]}]
+        await compute_baseline(db, "a", min_samples=2)
+        args = db.execute.call_args.args
+        dist = orjson.loads(args[3])["distribution"]
+        half = BASELINE_BINS // 2
+        assert sum(dist[:half]) == pytest.approx(1.0)
+        assert dist[half:] == [0.0] * half
+        assert args[4] == 2  # the vector without mass does not count

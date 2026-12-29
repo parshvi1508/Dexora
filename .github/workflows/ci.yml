@@ -2,19 +2,28 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
-    branches: [main]
+    branches: [master]
   workflow_dispatch:
     inputs:
       run_stress:
         description: "Run stress tests (load, fault injection, synthetic eval)"
         type: boolean
         default: false
+      deploy:
+        description: "Deploy to Railway after all checks pass (master only)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 env:
   PYTHON_VERSION: "3.11"
-  DATABASE_URL: postgresql://dexora:dexora@localhost:5432/dexora
+  DATABASE_URL: postgresql://dexora:dexora@localhost:5432/dexora_test
+  # The suites delete all rows, so they only accept a database with "test" in its name.
+  DEXORA_TEST_DATABASE_URL: postgresql://dexora:dexora@localhost:5432/dexora_test
   REDIS_URL: redis://localhost:6379/0
 
 jobs:
@@ -25,7 +34,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - run: pip install ruff
+      - run: pip install "ruff>=0.17,<0.18"
       - run: ruff check .
       - run: ruff format --check .
 
@@ -37,7 +46,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-      - run: pip install .[dev]
+      - run: pip install -e ".[dev]"
       - run: mypy dexora/ --ignore-missing-imports
 
   unit-tests:
@@ -48,7 +57,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-      - run: pip install .[dev]
+      - run: pip install -e ".[dev]"
       - run: pytest tests/unit/ -v --tb=short
 
   integration-tests:
@@ -59,11 +68,11 @@ jobs:
         env:
           POSTGRES_USER: dexora
           POSTGRES_PASSWORD: dexora
-          POSTGRES_DB: dexora
+          POSTGRES_DB: dexora_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U dexora"
+          --health-cmd "pg_isready -U dexora -d dexora_test"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
@@ -82,7 +91,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-      - run: pip install .[dev]
+      - run: pip install -e ".[dev]"
       - name: Run migrations
         run: python migrations/migrate.py "$DATABASE_URL"
       - name: Run integration tests
@@ -97,11 +106,11 @@ jobs:
         env:
           POSTGRES_USER: dexora
           POSTGRES_PASSWORD: dexora
-          POSTGRES_DB: dexora
+          POSTGRES_DB: dexora_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U dexora"
+          --health-cmd "pg_isready -U dexora -d dexora_test"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
@@ -120,14 +129,14 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-      - run: pip install .[dev]
+      - run: pip install -e ".[dev]"
       - name: Run migrations
         run: python migrations/migrate.py "$DATABASE_URL"
       - name: Coverage report
         run: pytest tests/ -v --cov=dexora --cov-report=term-missing --cov-fail-under=80
 
   docker-build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/master'
     needs: [lint, typecheck, unit-tests, integration-tests]
     runs-on: ubuntu-latest
     steps:
@@ -143,32 +152,39 @@ jobs:
             echo "::warning::Image size ${SIZE_MB}MB exceeds 200MB target"
           fi
 
+  # Manual only: a push never deploys.
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/master'
     needs: [docker-build]
     runs-on: ubuntu-latest
     steps:
       - name: Trigger Railway deploy
+        env:
+          DEPLOY_HOOK: ${{ secrets.RAILWAY_DEPLOY_HOOK }}
         run: |
-          if [ -n "${{ secrets.RAILWAY_DEPLOY_HOOK }}" ]; then
-            curl -s "${{ secrets.RAILWAY_DEPLOY_HOOK }}"
-            echo "Railway deploy triggered"
-          else
-            echo "No RAILWAY_DEPLOY_HOOK set, skipping deploy"
+          if [ -z "$DEPLOY_HOOK" ]; then
+            echo "::error::RAILWAY_DEPLOY_HOOK is not set"
+            exit 1
           fi
+          curl -fsS -X POST "$DEPLOY_HOOK"
 
   stress:
     if: github.event_name == 'workflow_dispatch' && inputs.run_stress
     runs-on: ubuntu-latest
     env:
       TZ: UTC
+      # Throwaway key for the server started inside this job.
+      DEXORA_ADMIN_KEY: dxr_ci_only_not_a_secret
+      DEXORA_API_KEY: dxr_ci_only_not_a_secret
+      RATE_LIMIT_PER_MINUTE: "1000000"
+      INGEST_RATE_LIMIT_PER_MINUTE: "1000000"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-      - run: pip install .[dev]
+      - run: pip install -e ".[dev]"
       - name: Start services
         run: docker compose -f docker-compose.test.yml up -d --wait
       - name: Run migrations

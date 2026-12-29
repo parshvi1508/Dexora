@@ -58,8 +58,8 @@ Responsibilities:
 - No global state. Each trace context is isolated.
 
 ```python
-_current_span: ContextVar[Optional[str]] = ContextVar('current_span', default=None)
-_current_trace: ContextVar[Optional[str]] = ContextVar('current_trace', default=None)
+_current_span: ContextVar[Optional[str]] = ContextVar("current_span", default=None)
+_current_trace: ContextVar[Optional[str]] = ContextVar("current_trace", default=None)
 ```
 
 ### Ring Buffer
@@ -168,7 +168,7 @@ async def with_retry(coro_fn, max_retries=3, base_delay=1.0):
         except Exception as e:
             if attempt == max_retries:
                 raise  # let caller handle (DLQ)
-            delay = base_delay * (2 ** attempt)
+            delay = base_delay * (2**attempt)
             await asyncio.sleep(delay)
 ```
 

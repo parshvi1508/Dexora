@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -52,7 +52,7 @@ def task_runner() -> TaskRunner:
 
 @pytest.fixture
 def sample_trace_payload() -> dict:
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     return {
         "id": str(uuid4()),
         "agent_name": "test_agent",
@@ -63,16 +63,18 @@ def sample_trace_payload() -> dict:
         "total_tokens": 150,
         "total_cost_usd": 0.003,
         "model_used": "gpt-4",
-        "spans": [{
-            "id": str(uuid4()),
-            "name": "llm_call_1",
-            "span_type": "llm_call",
-            "started_at": now,
-            "ended_at": now,
-            "input_data": {"prompt": "test input"},
-            "output_data": {"response": "test output"},
-            "tokens_used": 150,
-            "model": "gpt-4",
-            "metadata": {},
-        }],
+        "spans": [
+            {
+                "id": str(uuid4()),
+                "name": "llm_call_1",
+                "span_type": "llm_call",
+                "started_at": now,
+                "ended_at": now,
+                "input_data": {"prompt": "test input"},
+                "output_data": {"response": "test output"},
+                "tokens_used": 150,
+                "model": "gpt-4",
+                "metadata": {},
+            }
+        ],
     }

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import time
+
+import pytest
+
 from dexora.sdk.scrubber import PIIScrubber
 
 
@@ -61,7 +65,54 @@ class TestAPIKeyRedaction:
         assert "[REDACTED]" in result
 
 
+class TestOrdinaryTextIsKept:
+    """Quotes are matched against scrubbed documents, so prose must survive."""
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Token: the smallest unit of text a model reads.",
+            "The secret: practice every day.",
+            "Revenue for 2019 2020 2021 2022 grew.",
+            "The ratio is 0.1234567890 exactly.",
+            "Use sk-learn-compatible-estimators for this.",
+            "max_tokens=512, population 1,234,567,890, ISBN 978-3-16-148410-0",
+        ],
+    )
+    def test_prose(self, text: str) -> None:
+        assert PIIScrubber().scrub_text(text) == text
+
+    @pytest.mark.parametrize(
+        "secret",
+        [
+            "sk-proj-abc123def456ghi789jkl",
+            "gsk_abcdefghijklmnopqrstuvwx",
+            "dxr_abcdefghijklmnopqrstuvwx",
+            "token: abc123def456",
+            '"api_key": "abc"',
+            "secret=abc",
+            "5555 5555 5555 4444",
+        ],
+    )
+    def test_secrets(self, secret: str) -> None:
+        assert "[REDACTED]" in PIIScrubber().scrub_text(f"see {secret} here")
+
+    def test_no_quadratic_time(self) -> None:
+        started = time.perf_counter()
+        for text in ("a." * 16_000, "a@" * 16_000, "token " * 5_000, "1-" * 16_000):
+            PIIScrubber().scrub_text(text)
+        assert time.perf_counter() - started < 2
+
+
 class TestDictScrubbing:
+    def test_sensitive_keys_and_tuples(self) -> None:
+        data = {"password": "hunter2", "a@example.com": ("b@example.com", {"token": "x"})}
+        result = PIIScrubber().scrub_dict(data)
+        assert result == {
+            "password": "[REDACTED]",
+            "[REDACTED]": ["[REDACTED]", {"token": "[REDACTED]"}],
+        }
+
     def test_nested_dict(self) -> None:
         s = PIIScrubber()
         data = {"user": {"email": "test@example.com", "name": "Alice"}}

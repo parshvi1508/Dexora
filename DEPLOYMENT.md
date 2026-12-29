@@ -1,185 +1,88 @@
-# Dexora Production Deployment Guide
+# Deployment
 
-## Architecture
+**No hosting provider has been tested yet.** The steps below follow from the config files in this repository. Expect to adjust them, and check each step.
 
-```
-Browser --> Railway (API + Frontend) --> Neon PostgreSQL (free tier)
-                                     --> Upstash Redis (free tier)
-Kaggle GPU --> exported_traces.json --> Railway API /attributions/import
-```
+## What it needs
 
-## Deployment Options
+| Part | Required | Notes |
+|---|---|---|
+| Container from `Dockerfile` | yes | Applies database migrations, then serves the API and UI on `PORT` (7860 if unset) |
+| PostgreSQL 16 | yes | `DATABASE_URL` |
+| Redis | no | `REDIS_URL`. Set it to an empty value to run without. Only the cache is lost with a single instance |
+| HTTPS | yes | Keys are sent with every request |
 
-| Component | Option A (Recommended) | Option B |
-|-----------|----------------------|----------|
-| API Host | Railway (free, Docker) | Render (free, cold starts) |
-| PostgreSQL | Neon (free, no expiry) | Supabase (free, 2 conn limit) |
-| Redis | Upstash (free, 10K cmds/day) | Upstash (same) |
-| GPU | Kaggle (free, 30 hrs/week) | Kaggle (same) |
+`GET /api/v1/health` queries the database: 200 when it is up, 503 when it is down. The body also reports Redis. `GET /api/v1/live` only says that the process runs. Point frequent probes at `/live`, because each query keeps a serverless database awake.
 
-## Option A: Railway + Neon (Recommended)
+## Free setup: Render and Neon
 
-### Why Railway over Render
-- No cold starts (persistent process, WebSocket works)
-- No credit card needed
-- 500 hours/month, 512MB RAM
-- Docker deploy with same Dockerfile as local
-- GitHub auto-deploy on push
+Render runs the container and Neon stores the data. Limits as read from their documentation on 29 December 2026:
 
-### Step 1: Neon PostgreSQL
+| | Free plan | What it means here |
+|---|---|---|
+| Render web service | Sleeps after 15 minutes without requests, 750 hours a month | The first request after a sleep takes about a minute |
+| Neon | 1 GB, 100 compute hours a month, sleeps after 5 minutes without queries | Enough for about 400 hours awake at 0.25 CU. Dexora stops polling an idle queue so that it can sleep |
 
-1. Sign up at [neon.tech](https://neon.tech) (free, no credit card)
-2. Create a new project, pick region closest to you (us-east or eu-central)
-3. Copy the connection string: `postgresql://user:pass@ep-xxx.us-east-2.aws.neon.tech/neondb?sslmode=require`
-4. Run migrations locally:
+1. **Database.** In the [Neon console](https://console.neon.tech), create or open a project, choose **Connect** and copy the connection string. Cap autoscaling at 0.25 CU so the hours last.
+2. **Admin key.** Make one and keep it in a password manager:
+
    ```bash
-   python migrations/migrate.py "postgresql://user:pass@ep-xxx.us-east-2.aws.neon.tech/neondb?sslmode=require"
+   python -c "import secrets; print('dxr_' + secrets.token_urlsafe(32))"
    ```
-5. Neon free tier: 0.5 GB storage, 190 compute hours/month, autosuspend after 5 min idle
+3. **Service.** In the [Render dashboard](https://dashboard.render.com), choose **New > Blueprint** and pick this repository. Render reads `render.yaml` and asks for `DATABASE_URL`, `DEXORA_ADMIN_KEY` and `JUDGE_API_KEY` (a [Groq](https://console.groq.com/keys) key). Set `region` in `render.yaml` close to your database first.
+4. **Check.** Open `https://YOUR-SERVICE.onrender.com` and enter the admin key. Then create an ingest key, as shown under [Check it](#check-it).
 
-### Step 2: Upstash Redis
+While the service sleeps, checks that are still waiting do not run. They continue when it wakes. A long-running app keeps retrying its traces, but a short script can exit before the service is awake and lose them: open the site once before you run such a script.
 
-1. Sign up at [console.upstash.com](https://console.upstash.com) (free)
-2. Create database, select region matching your Railway region
-3. Copy the `rediss://` URL (TLS, note the double-s)
-4. Free tier: 10,000 commands/day, 256MB
+## Your own server
 
-### Step 3: Deploy to Railway
+1. Follow the quickstart in [README.md](README.md). Leave `DEXORA_BIND` at `127.0.0.1`.
+2. Put an HTTPS reverse proxy (Caddy, nginx) in front of `127.0.0.1:8000`. It must pass WebSocket upgrades for `/api/v1/ws/traces`. Keep that path out of access logs, because its URL carries the admin key.
+3. If the proxy overwrites `X-Forwarded-For`, set `TRUST_PROXY_HEADERS=true`. Otherwise every client shares one rate limit.
+4. Back up the database:
 
-1. Sign up at [railway.app](https://railway.app) with GitHub
-2. New Project, pick "Deploy from GitHub repo"
-3. Connect your Dexora repository
-4. Railway auto-detects the Dockerfile
-5. Set environment variables in the Railway dashboard:
-
-   ```
-   DATABASE_URL=postgresql://user:pass@ep-xxx.neon.tech/neondb?sslmode=require
-   REDIS_URL=rediss://default:xxx@xxx.upstash.io:6379
-   DEXORA_API_KEY=<generate a new key>
-   GROQ_API_KEY=<your groq key>
-   XAI_LLM_MODEL=qwen/qwen3.8-27b
-   LOG_LEVEL=info
-   DB_POOL_MAX=5
+   ```bash
+   docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > dexora.sql
    ```
 
-6. Set health check path: `/api/v1/health`
-7. Railway assigns a public URL like `dexora-production.up.railway.app`
-8. (Optional) Add your custom domain in Railway Settings, point DNS CNAME to Railway
+To update, run `git pull`, then `docker compose up -d --build`. Migrations run at startup.
 
-### Step 4: Verify
+## Container hosts (untested)
+
+Set the variables from [.env.production.example](.env.production.example) in the host's dashboard. `DATABASE_URL` and `DEXORA_ADMIN_KEY` are the minimum.
+
+| Host | Config in this repository | Notes |
+|---|---|---|
+| Render | `render.yaml` | See above |
+| Railway | `railway.json` | Add Postgres yourself, then set `DATABASE_URL` |
+| Hugging Face Spaces | none | Not free: creating a Docker Space [needs a paid plan](https://huggingface.co/docs/hub/spaces-overview). Its documentation also says outgoing connections work only on ports 80, 443 and 8080, and Postgres uses 5432 |
+
+Free plans change often, and some pause the service or delete the database after a while. Read the host's current terms before you store anything you need.
+
+The image starts with its own command. Do not override it with a plain `uvicorn` command, because that skips the migrations.
+
+The GitHub Actions workflow never deploys on a push. To deploy to Railway from it, add the secret `RAILWAY_DEPLOY_HOOK`, then run the workflow by hand on `master` with **deploy** ticked.
+
+## Check it
 
 ```bash
-# Health check
-curl https://your-app.up.railway.app/api/v1/health
-
-# Open dashboard
-# Visit https://your-app.up.railway.app in browser
-# Enter your API key to connect
-
-# Ingest a test trace
-curl -X POST https://your-app.up.railway.app/api/v1/traces/ingest \
-  -H "X-API-Key: YOUR_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"agent_name": "test", "spans": [{"name": "test", "span_type": "chain"}]}'
+curl https://your-host/api/v1/health
 ```
 
-### Step 5: CI/CD with GitHub Actions
+1. Open the site and enter the admin key.
+2. Create an ingest key. On a host without a shell, run this on your machine, with `DATABASE_URL` set to the production database:
 
-Create `.github/workflows/ci.yml`:
-
-```yaml
-name: CI
-on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: pip install -e ".[dev]"
-      - run: pytest tests/unit/ -v --tb=short
-
-  deploy:
-    needs: test
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    runs-on: ubuntu-latest
-    steps:
-      - run: curl -X POST "${{ secrets.RAILWAY_DEPLOY_HOOK }}"
-```
-
-Set `RAILWAY_DEPLOY_HOOK` in GitHub repo Settings, Secrets.
-Get the webhook URL from Railway, Settings, Deploy Hooks.
-
-## Option B: Render + Supabase
-
-### Step 1: Supabase PostgreSQL
-
-1. Create project at [supabase.com](https://supabase.com)
-2. Settings, Database, Connection string, URI
-3. Use Session mode pooler URL (port 5432)
-4. Run migrations:
    ```bash
-   python migrations/migrate.py "postgresql://postgres.[ref]:[pwd]@aws-0-us-west-1.pooler.supabase.com:5432/postgres"
+   pip install "dexora[server]"
+   dexora create-key --scope ingest --name myapp
    ```
-5. Set `DB_POOL_MAX=2` (Supabase free tier limit)
+3. Send the README's example trace with `endpoint` set to your host.
+4. If the judge is on, confirm that the trace gets a check.
 
-### Step 2: Deploy to Render
+## Release the SDK to PyPI
 
-1. New Web Service, Docker
-2. Point to Dockerfile
-3. Set env vars: `DATABASE_URL`, `REDIS_URL`, `DEXORA_API_KEY`, `GROQ_API_KEY`
-4. Health check path: `/api/v1/health`
+Once, on [pypi.org](https://pypi.org/manage/account/publishing/): add a pending GitHub publisher with project `dexora`, owner `parshvi1508`, repository `Dexora`, workflow `publish.yml` and environment `pypi`. No token is needed.
 
-### Step 3: Keep-alive (Render spins down after 15 min idle)
+For each release:
 
-Use UptimeRobot (free) to ping `/api/v1/health` every 14 minutes.
-
-## Kaggle Workflow (stays the same in cloud)
-
-Kaggle cannot connect to your cloud database directly (Neon or Supabase both allow external connections, but Kaggle notebooks have restricted outbound). Keep the export/import workflow:
-
-1. Export from cloud API:
-   ```bash
-   curl -H "X-API-Key: KEY" "https://your-app.up.railway.app/api/v1/traces/export?needs_attribution=true" > traces.json
-   ```
-2. Upload `traces.json` as Kaggle dataset
-3. Run `notebooks/kaggle_attention_extraction.ipynb` on Kaggle with GPU
-4. Download `dexora_attributions_import.json`
-5. Import to cloud API:
-   ```bash
-   curl -X POST -H "X-API-Key: KEY" -H "Content-Type: application/json" \
-     "https://your-app.up.railway.app/api/v1/attributions/import" \
-     -d @dexora_attributions_import.json
-   ```
-
-## Free Tier Limits
-
-| Service | Limit | Mitigation |
-|---------|-------|------------|
-| Railway | 500 hrs/mo, 512MB RAM | Enough for demo traffic |
-| Neon | 0.5 GB, 190 compute hrs | Autosuspend saves compute hours |
-| Upstash | 10K cmds/day, 256MB | Conservative cache TTLs |
-| Kaggle | 30 GPU hrs/week | Batch process, checkpoint often |
-| GitHub Actions | Unlimited (public repo) | None needed |
-
-## Production Checklist
-
-- [ ] PostgreSQL created (Neon or Supabase), migrations run
-- [ ] Redis created (Upstash), TLS URL set
-- [ ] API deployed (Railway or Render) with Docker
-- [ ] Environment variables set (DATABASE_URL, REDIS_URL, GROQ_API_KEY, DEXORA_API_KEY)
-- [ ] Health check returns `{"status": "healthy"}`
-- [ ] Frontend loads at root URL, can enter API key
-- [ ] Trace ingest works end-to-end
-- [ ] CI pipeline passes on push to main
-- [ ] Deploy hook configured for auto-deploy
-- [ ] No secrets in Docker image or git history
-- [ ] CORS origins restricted (not `*` in production)
-- [ ] Custom domain configured (optional)
+1. Change `__version__` in `dexora/__init__.py` and merge it to `master`. PyPI never accepts the same version twice.
+2. Publish a GitHub release with the tag `v` plus that version, for example `v0.1.0`. The workflow builds, checks and uploads the package.

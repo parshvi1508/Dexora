@@ -1,14 +1,15 @@
 """Simple SQL migration runner. Applies .sql files in sorted order."""
 
 import asyncio
+import os
 import sys
 from pathlib import Path
 
 import asyncpg
 
-
 MIGRATIONS_DIR = Path(__file__).parent
 TRACKING_TABLE = "_migrations"
+MIGRATION_LOCK_ID = 7_243_001
 
 
 async def ensure_tracking_table(conn: asyncpg.Connection) -> None:
@@ -26,8 +27,11 @@ async def get_applied(conn: asyncpg.Connection) -> set[str]:
 
 
 async def run_migrations(database_url: str) -> None:
-    conn = await asyncpg.connect(database_url)
+    # The advisory lock needs one session, which Neon's "-pooler" host does not give.
+    conn = await asyncpg.connect(database_url.replace("-pooler.", ".", 1))
     try:
+        # Serialize concurrent boots (e.g. two replicas starting at once).
+        await conn.execute("SELECT pg_advisory_lock($1)", MIGRATION_LOCK_ID)
         await ensure_tracking_table(conn)
         applied = await get_applied(conn)
 
@@ -52,5 +56,9 @@ async def run_migrations(database_url: str) -> None:
 
 
 if __name__ == "__main__":
-    url = sys.argv[1] if len(sys.argv) > 1 else "postgresql://dexora:dexora@localhost:5432/dexora"
+    url = (
+        sys.argv[1]
+        if len(sys.argv) > 1
+        else os.environ.get("DATABASE_URL", "postgresql://dexora:dexora@localhost:5432/dexora")
+    )
     asyncio.run(run_migrations(url))

@@ -35,31 +35,37 @@ def generate_report(data: dict) -> str:
             ratio = r.get("diffuse_ratio", 0)
             target = 0.80
             passed = ratio >= target * 0.5
-            lines.append(f"| {agent} | Diffuse ratio | {ratio:.0%} | >{target:.0%} | {'YES' if passed else 'NO'} |")
+            lines.append(
+                f"| {agent} | Diffuse ratio | {ratio:.0%} | >{target:.0%} | {'YES' if passed else 'NO'} |"
+            )
         else:
             accuracy = r.get("accuracy", 0)
             target = 0.70
             passed = accuracy >= target * 0.5
-            lines.append(f"| {agent} | Accuracy | {accuracy:.0%} | >{target:.0%} | {'YES' if passed else 'NO'} |")
+            lines.append(
+                f"| {agent} | Accuracy | {accuracy:.0%} | >{target:.0%} | {'YES' if passed else 'NO'} |"
+            )
 
         lines.append(f"| | Time | {elapsed}s | — | — |")
         lines.append(f"| | Runs | {r.get('total', '?')} | — | — |")
 
-    lines.extend([
-        "",
-        "## Pass Criteria",
-        "",
-        "- Agents 1-4 (keyword_selector, majority_voter, recency_bias, contrarian): attribution accuracy >70%",
-        "- Agent 5 (random_agent): max attribution score <0.3 in >80% of runs",
-        "- Total evaluation time: <30 minutes",
-        "",
-        "## Notes",
-        "",
-        "- Accuracy = top-attributed segment matches the known causal segment",
-        "- Diffuse ratio = fraction of runs where no segment dominates (max score <0.3)",
-        "- Uses perturbation-based attribution (leave-one-out cosine similarity)",
-        "",
-    ])
+    lines.extend(
+        [
+            "",
+            "## Pass Criteria",
+            "",
+            "- Agents 1-4 (keyword_selector, majority_voter, recency_bias, contrarian): attribution accuracy >70%",
+            "- Agent 5 (random_agent): max attribution score <0.3 in >80% of runs",
+            "- Total evaluation time: <30 minutes",
+            "",
+            "## Notes",
+            "",
+            "- Accuracy = top-attributed segment matches the known causal segment",
+            "- Diffuse ratio = fraction of runs where no segment dominates (max score <0.3)",
+            "- Uses perturbation-based attribution (leave-one-out cosine similarity)",
+            "",
+        ]
+    )
 
     return "\n".join(lines)
 

@@ -8,7 +8,7 @@
 
   --text-primary: #e8e6f0;
   --text-secondary: #9b97b0;
-  --text-muted: #6b6880;
+  --text-muted: #8b88a3;
   --text-accent: #00d4ff;
 
   --accent-cyan: #00d4ff;
@@ -112,4 +112,19 @@ a:hover {
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-md);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+h1:focus { outline: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

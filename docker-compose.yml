@@ -1,49 +1,51 @@
+# Every password comes from .env (see .env.example). The services must agree on it, so set it only there.
+
+x-api: &api
+  build: .
+  env_file: .env
+  environment: &api-env
+    # Built here from the same variables Postgres and Redis use. These win over .env.
+    DATABASE_URL: postgresql://${POSTGRES_USER:-dexora}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-dexora}
+    REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0
+    DEXORA_ADMIN_KEY: ${DEXORA_ADMIN_KEY:?Set DEXORA_ADMIN_KEY in .env}
+    PORT: "8000"
+  # Lets JUDGE_API_URL reach a model server on this machine. Docker Desktop has it built in, Linux needs this.
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  # Only this machine can connect. Set DEXORA_BIND=0.0.0.0 to open it to the network.
+  ports:
+    - "${DEXORA_BIND:-127.0.0.1}:${DEXORA_PORT:-8000}:8000"
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_started # optional at runtime: the API runs without it
+  deploy:
+    resources:
+      limits:
+        memory: 256M
+
 services:
   api:
-    build: .
-    ports:
-      - "8000:8000"
-    env_file: .env
-    environment:
-      DATABASE_URL: postgresql://dexora:dexora@postgres:5432/dexora
-      REDIS_URL: redis://:changeme@redis:6379/0
-    volumes:
-      - ./dexora:/app/dexora:ro
-    command: >
-      uvicorn dexora.server.main:create_app
-      --factory --host 0.0.0.0 --port 8000
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    deploy:
-      resources:
-        limits:
-          memory: 256M
+    <<: *api
     restart: unless-stopped
 
+  # Reloads on code changes: docker compose --profile dev up api-dev (stop `api` first, same port).
   api-dev:
+    <<: *api
     profiles: ["dev"]
-    build: .
-    ports:
-      - "8000:8000"
-    env_file: .env
     volumes:
       - ./dexora:/app/dexora:ro
-    command: >
-      uvicorn dexora.server.main:create_app
-      --factory --host 0.0.0.0 --port 8000 --reload
-      --reload-dir /app/dexora
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    deploy:
-      resources:
-        limits:
-          memory: 256M
+      - ./frontend:/app/frontend:ro
+      - ./migrations:/app/migrations:ro
+    command:
+      - sh
+      - -c
+      - >-
+        python migrations/migrate.py &&
+        exec uvicorn dexora.server.main:create_app
+        --factory --host 0.0.0.0 --port 8000 --reload
+        --reload-dir /app/dexora
 
   postgres:
     image: postgres:16-alpine
@@ -56,10 +58,10 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dexora}"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
     deploy:
       resources:
         limits:
@@ -68,11 +70,13 @@ services:
 
   redis:
     image: redis:7-alpine
-    command: redis-server --appendonly no --maxmemory 128mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD:-changeme}
+    command: ["redis-server", "--appendonly", "no", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
     ports:
       - "127.0.0.1:6380:6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-changeme}", "ping"]
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 5

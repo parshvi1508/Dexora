@@ -10,22 +10,55 @@ class Settings(BaseSettings):
     db_pool_min: int = 5
     db_pool_max: int = 20
     db_query_timeout: float = 5.0
-    redis_url: str = "redis://localhost:6379/0"
+    redis_url: str = "redis://localhost:6379/0"  # empty turns Redis off
     host: str = "0.0.0.0"
     port: int = 8000
     log_level: str = "info"
     debug: bool = False
     cors_origins: str = "http://localhost:3000,http://localhost:8000"
-    auth_enabled: bool = True
+    # Raw admin key (dxr_...) registered at startup; set as an HF Space secret.
+    dexora_admin_key: str = ""
     xai_default_method: str = "perturbation"
     xai_timeout_seconds: int = 30
     xai_max_segments: int = 100
     xai_max_concurrent: int = 5
     xai_llm_api_url: str = "https://api.groq.com/openai/v1/chat/completions"
     xai_llm_api_key: str = ""
-    xai_llm_model: str = "qwen/qwen3.8-27b"
+    # Groq retired the Llama 3.x defaults on 2026-08-16.
+    xai_llm_model: str = "openai/gpt-oss-20b"
+    xai_llm_fallback_hf: str = "Qwen/Qwen2.5-7B-Instruct"
     xai_llm_max_tokens: int = 1024
     llm_provider: str = "groq"
+    # Attribution sends span text to the LLM many times per span, so it is opt-in.
+    auto_attribution_enabled: bool = False
+
+    # Hallucination judge (SPEC 24). Off by default: it sends trace text to judge_api_url.
+    judge_enabled: bool = False
+    judge_api_url: str = "https://api.groq.com/openai/v1/chat/completions"
+    judge_api_key: str = ""
+    judge_model: str = "openai/gpt-oss-120b"
+    judge_timeout_seconds: float = 60.0
+    judge_json_mode: bool = True
+    check_max_attempts: int = 5
+    check_concurrency: int = 2
+    check_poll_seconds: float = 1.0
+    # An idle queue is polled less and less often, up to this interval, so that a serverless
+    # Postgres can suspend. New work wakes the workers at once. Lower it with several replicas.
+    check_idle_poll_seconds: float = 3600.0
+    alert_webhook_url: str = ""
+    alert_webhook_secret: str = ""
+
+    # Delete traces older than this many days. 0 keeps everything.
+    retention_days: int = 0
+
+    # R2 blob store for offloaded payloads (SPEC 18, ADR-042)
+    r2_account_id: str = ""
+    r2_access_key_id: str = ""
+    r2_secret_access_key: str = ""
+    r2_bucket: str = ""
+    r2_region: str = "auto"
+    blob_cache_ttl_seconds: int = 3600
+    inline_threshold_bytes: int = 8192
     use_embeddings: bool = False
     drift_kl_threshold: float = 0.15
     drift_min_samples: int = 50
@@ -34,6 +67,10 @@ class Settings(BaseSettings):
     ws_max_per_ip: int = 10
     ws_ping_interval: int = 30
     rate_limit_max_keys: int = 10000
+    rate_limit_per_minute: int = 300
+    ingest_rate_limit_per_minute: int = 6000
+    # Only enable behind a proxy that overwrites X-Forwarded-For.
+    trust_proxy_headers: bool = False
 
 
 settings = Settings()

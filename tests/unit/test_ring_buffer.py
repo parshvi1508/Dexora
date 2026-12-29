@@ -39,6 +39,17 @@ class TestRingBuffer:
         assert buf.append({"id": 1}) is True
         assert buf.append({"id": 2}) is True
         assert buf.append({"id": 3}) is False
+        assert buf.dropped == 1
+
+    def test_items_stay_until_removed(self) -> None:
+        buf = RingBuffer(capacity=3)
+        for i in range(3):
+            buf.append({"id": i})
+        items = buf.snapshot()
+        assert buf.size == 3
+        buf.remove(items[1][0])
+        buf.remove(items[1][0])
+        assert [i["id"] for i in buf.drain()] == [0, 2]
 
     def test_drain_resets_buffer(self) -> None:
         buf = RingBuffer(capacity=2)

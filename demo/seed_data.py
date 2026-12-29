@@ -12,9 +12,8 @@ import asyncio
 import logging
 import os
 import random
-import sys
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import asyncpg
 import orjson
@@ -25,7 +24,7 @@ log = logging.getLogger(__name__)
 SEED_TAG = "dexora-demo-seed"
 AGENT_NAME = "demo-rag-agent"
 
-MODELS = ["llama-3.1-8b-instant", "llama-3.1-70b-versatile", "mixtral-8x7b-32768"]
+MODELS = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]
 SPAN_NAMES_CHAIN = ["RetrievalQA", "StuffDocumentsChain", "LLMChain"]
 SPAN_NAMES_RETRIEVAL = ["FAISS.similarity_search", "document_retriever"]
 SPAN_NAMES_LLM = ["ChatGroq", "llm_call"]
@@ -52,7 +51,7 @@ QUERIES = [
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _past(minutes: int) -> datetime:
@@ -72,59 +71,73 @@ def _gen_trace(idx: int) -> dict:
 
     chain_span_id = uuid.uuid4()
     chain_dur = random.uniform(0.8, 2.5)
-    spans.append({
-        "id": chain_span_id,
-        "trace_id": trace_id,
-        "parent_span_id": None,
-        "name": "RetrievalQA",
-        "span_type": "chain",
-        "started_at": t,
-        "ended_at": t + timedelta(seconds=chain_dur),
-        "input_data": orjson.dumps({"query": query}).decode(),
-        "output_data": None,
-        "tokens_used": None,
-        "model": None,
-        "metadata": orjson.dumps({"source": SEED_TAG}).decode(),
-    })
+    spans.append(
+        {
+            "id": chain_span_id,
+            "trace_id": trace_id,
+            "parent_span_id": None,
+            "name": "RetrievalQA",
+            "span_type": "chain",
+            "started_at": t,
+            "ended_at": t + timedelta(seconds=chain_dur),
+            "input_data": orjson.dumps({"query": query}).decode(),
+            "output_data": None,
+            "tokens_used": None,
+            "model": None,
+            "metadata": orjson.dumps({"source": SEED_TAG}).decode(),
+        }
+    )
 
     ret_span_id = uuid.uuid4()
     ret_dur = random.uniform(0.05, 0.3)
     t2 = t + timedelta(seconds=0.01)
     retrieved = random.sample(DOC_CHUNKS, k=min(3, len(DOC_CHUNKS)))
-    spans.append({
-        "id": ret_span_id,
-        "trace_id": trace_id,
-        "parent_span_id": chain_span_id,
-        "name": random.choice(SPAN_NAMES_RETRIEVAL),
-        "span_type": "retrieval",
-        "started_at": t2,
-        "ended_at": t2 + timedelta(seconds=ret_dur),
-        "input_data": orjson.dumps({"query": query}).decode(),
-        "output_data": orjson.dumps({"documents": retrieved}).decode(),
-        "tokens_used": None,
-        "model": None,
-        "metadata": orjson.dumps({"source": SEED_TAG, "k": 3}).decode(),
-    })
+    spans.append(
+        {
+            "id": ret_span_id,
+            "trace_id": trace_id,
+            "parent_span_id": chain_span_id,
+            "name": random.choice(SPAN_NAMES_RETRIEVAL),
+            "span_type": "retrieval",
+            "started_at": t2,
+            "ended_at": t2 + timedelta(seconds=ret_dur),
+            "input_data": orjson.dumps({"query": query}).decode(),
+            "output_data": orjson.dumps({"documents": retrieved}).decode(),
+            "tokens_used": None,
+            "model": None,
+            "metadata": orjson.dumps({"source": SEED_TAG, "k": 3}).decode(),
+        }
+    )
 
     llm_span_id = uuid.uuid4()
     llm_dur = random.uniform(0.3, 1.5)
     tokens = random.randint(80, 350)
     total_tokens += tokens
     t3 = t2 + timedelta(seconds=ret_dur + 0.01)
-    spans.append({
-        "id": llm_span_id,
-        "trace_id": trace_id,
-        "parent_span_id": chain_span_id,
-        "name": random.choice(SPAN_NAMES_LLM),
-        "span_type": "llm_call",
-        "started_at": t3,
-        "ended_at": t3 + timedelta(seconds=llm_dur),
-        "input_data": orjson.dumps({"prompt": f"Answer based on context: {query}"[:200]}).decode(),
-        "output_data": orjson.dumps({"response": f"Based on the documentation, {query.lower().replace('?', '')}..."[:200]}).decode(),
-        "tokens_used": tokens,
-        "model": model,
-        "metadata": orjson.dumps({"source": SEED_TAG}).decode(),
-    })
+    spans.append(
+        {
+            "id": llm_span_id,
+            "trace_id": trace_id,
+            "parent_span_id": chain_span_id,
+            "name": random.choice(SPAN_NAMES_LLM),
+            "span_type": "llm_call",
+            "started_at": t3,
+            "ended_at": t3 + timedelta(seconds=llm_dur),
+            "input_data": orjson.dumps(
+                {"prompt": f"Answer based on context: {query}"[:200]}
+            ).decode(),
+            "output_data": orjson.dumps(
+                {
+                    "response": f"Based on the documentation, {query.lower().replace('?', '')}..."[
+                        :200
+                    ]
+                }
+            ).decode(),
+            "tokens_used": tokens,
+            "model": model,
+            "metadata": orjson.dumps({"source": SEED_TAG}).decode(),
+        }
+    )
 
     spans[0]["output_data"] = spans[-1]["output_data"]
     spans[0]["ended_at"] = spans[-1]["ended_at"]
@@ -145,7 +158,13 @@ def _gen_trace(idx: int) -> dict:
 
 def _gen_attribution(span: dict) -> dict:
     """Generate a realistic attribution result for an LLM span."""
-    segments = ["system_prompt", "user_query", "retrieved_doc_1", "retrieved_doc_2", "retrieved_doc_3"]
+    segments = [
+        "system_prompt",
+        "user_query",
+        "retrieved_doc_1",
+        "retrieved_doc_2",
+        "retrieved_doc_3",
+    ]
     raw = [random.uniform(0.05, 0.6) for _ in segments]
     total = sum(raw)
     scores = [round(s / total, 3) for s in raw]
@@ -192,10 +211,15 @@ async def seed(db_url: str) -> None:
                    metadata, total_tokens, total_cost_usd, model_used)
                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
                    ON CONFLICT (id) DO NOTHING""",
-                t["trace_id"], t["agent_name"], t["status"],
-                t["started_at"], t["ended_at"],
-                t["metadata"], t["total_tokens"],
-                t["total_cost_usd"], t["model_used"],
+                t["trace_id"],
+                t["agent_name"],
+                t["status"],
+                t["started_at"],
+                t["ended_at"],
+                t["metadata"],
+                t["total_tokens"],
+                t["total_cost_usd"],
+                t["model_used"],
             )
             for s in t["spans"]:
                 await conn.execute(
@@ -203,10 +227,18 @@ async def seed(db_url: str) -> None:
                        started_at,ended_at,input_data,output_data,tokens_used,model,metadata)
                        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
                        ON CONFLICT (id) DO NOTHING""",
-                    s["id"], s["trace_id"], s["parent_span_id"],
-                    s["name"], s["span_type"], s["started_at"], s["ended_at"],
-                    s["input_data"], s["output_data"],
-                    s["tokens_used"], s["model"], s["metadata"],
+                    s["id"],
+                    s["trace_id"],
+                    s["parent_span_id"],
+                    s["name"],
+                    s["span_type"],
+                    s["started_at"],
+                    s["ended_at"],
+                    s["input_data"],
+                    s["output_data"],
+                    s["tokens_used"],
+                    s["model"],
+                    s["metadata"],
                 )
 
         log.info("[Seed] Inserted %d traces with spans", len(traces))
@@ -219,9 +251,13 @@ async def seed(db_url: str) -> None:
                 """INSERT INTO attributions (id,span_id,method,input_segments,scores,computed_at,confidence)
                    VALUES ($1,$2,$3,$4,$5,$6,$7)
                    ON CONFLICT (id) DO NOTHING""",
-                attr["id"], attr["span_id"], attr["method"],
-                attr["input_segments"], attr["scores"],
-                attr["computed_at"], attr["confidence"],
+                attr["id"],
+                attr["span_id"],
+                attr["method"],
+                attr["input_segments"],
+                attr["scores"],
+                attr["computed_at"],
+                attr["confidence"],
             )
         log.info("[Seed] Inserted %d attributions", len(attr_spans))
 
@@ -233,8 +269,10 @@ async def seed(db_url: str) -> None:
                  attribution_distribution=EXCLUDED.attribution_distribution,
                  computed_at=EXCLUDED.computed_at,
                  sample_count=EXCLUDED.sample_count""",
-            baseline["id"], baseline["agent_name"],
-            baseline["attribution_distribution"], baseline["computed_at"],
+            baseline["id"],
+            baseline["agent_name"],
+            baseline["attribution_distribution"],
+            baseline["computed_at"],
             baseline["sample_count"],
         )
         log.info("[Seed] Drift baseline created for '%s' (%d samples)", AGENT_NAME, len(traces))
@@ -247,12 +285,8 @@ async def seed(db_url: str) -> None:
 async def clean(db_url: str) -> None:
     conn = await asyncpg.connect(db_url)
     try:
-        deleted_baselines = await conn.execute(
-            "DELETE FROM drift_baselines WHERE agent_name=$1", AGENT_NAME
-        )
-        deleted_alerts = await conn.execute(
-            "DELETE FROM drift_alerts WHERE agent_name=$1", AGENT_NAME
-        )
+        await conn.execute("DELETE FROM drift_baselines WHERE agent_name=$1", AGENT_NAME)
+        await conn.execute("DELETE FROM drift_alerts WHERE agent_name=$1", AGENT_NAME)
 
         trace_ids = await conn.fetch(
             "SELECT id FROM traces WHERE metadata->>'source' = $1", SEED_TAG
@@ -275,9 +309,10 @@ async def clean(db_url: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Seed/clean Dexora demo data")
     parser.add_argument("--clean", action="store_true", help="Remove seeded data")
-    parser.add_argument("--db-url", default=os.environ.get(
-        "DATABASE_URL", "postgresql://dexora:dexora@localhost:5432/dexora"
-    ))
+    parser.add_argument(
+        "--db-url",
+        default=os.environ.get("DATABASE_URL", "postgresql://dexora:dexora@localhost:5432/dexora"),
+    )
     args = parser.parse_args()
 
     if args.clean:

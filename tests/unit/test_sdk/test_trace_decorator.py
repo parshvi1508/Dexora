@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from dexora.sdk.core import DexoraClient, SpanContext, _current_span, trace
+from dexora.sdk.core import DexoraClient, trace
 from dexora.sdk.emitter import HttpEmitter
 
 
@@ -31,7 +31,9 @@ class TestTraceDecoratorAsync:
         emitter = AsyncMock(spec=HttpEmitter)
         emitter.emit_batch.return_value = 1
         emitter.close.return_value = None
-        client = DexoraClient(emitter=emitter, agent_name="test", flush_threshold=100, scrub_pii=False)
+        client = DexoraClient(
+            emitter=emitter, agent_name="test", flush_threshold=100, scrub_pii=False
+        )
 
         @trace(name="add", span_type="chain")
         async def add(a: int, b: int) -> int:
@@ -48,15 +50,19 @@ class TestTraceDecoratorAsync:
         emitter = AsyncMock(spec=HttpEmitter)
         emitter.emit_batch.return_value = 1
         emitter.close.return_value = None
-        client = DexoraClient(emitter=emitter, agent_name="test", flush_threshold=100, scrub_pii=False)
+        client = DexoraClient(
+            emitter=emitter, agent_name="test", flush_threshold=100, scrub_pii=False
+        )
         captured_spans: list[dict] = []
 
         @trace(name="greet", span_type="llm_call", capture_input=True)
         async def greet(name: str) -> str:
             return f"hello {name}"
 
-        with patch("dexora.sdk.core._default_client", client), \
-             patch.object(DexoraClient, "_add_span", _make_spy(captured_spans)):
+        with (
+            patch("dexora.sdk.core._default_client", client),
+            patch.object(DexoraClient, "_add_span", _make_spy(captured_spans)),
+        ):
             await greet("world")
 
         assert len(captured_spans) == 1
@@ -70,15 +76,19 @@ class TestTraceDecoratorAsync:
         emitter = AsyncMock(spec=HttpEmitter)
         emitter.emit_batch.return_value = 1
         emitter.close.return_value = None
-        client = DexoraClient(emitter=emitter, agent_name="test", flush_threshold=100, scrub_pii=False)
+        client = DexoraClient(
+            emitter=emitter, agent_name="test", flush_threshold=100, scrub_pii=False
+        )
         captured: list[dict] = []
 
         @trace(name="compute", span_type="chain", capture_output=True)
         async def compute() -> dict:
             return {"answer": 42}
 
-        with patch("dexora.sdk.core._default_client", client), \
-             patch.object(DexoraClient, "_add_span", _make_spy(captured)):
+        with (
+            patch("dexora.sdk.core._default_client", client),
+            patch.object(DexoraClient, "_add_span", _make_spy(captured)),
+        ):
             await compute()
 
         assert captured[0]["output_data"] is not None
@@ -89,15 +99,19 @@ class TestTraceDecoratorAsync:
         emitter = AsyncMock(spec=HttpEmitter)
         emitter.emit_batch.return_value = 1
         emitter.close.return_value = None
-        client = DexoraClient(emitter=emitter, agent_name="test", flush_threshold=100, scrub_pii=False)
+        client = DexoraClient(
+            emitter=emitter, agent_name="test", flush_threshold=100, scrub_pii=False
+        )
         captured: list[dict] = []
 
         @trace(name="slow", span_type="chain")
         async def slow() -> None:
             await asyncio.sleep(0.05)
 
-        with patch("dexora.sdk.core._default_client", client), \
-             patch.object(DexoraClient, "_add_span", _make_spy(captured)):
+        with (
+            patch("dexora.sdk.core._default_client", client),
+            patch.object(DexoraClient, "_add_span", _make_spy(captured)),
+        ):
             await slow()
 
         span = captured[0]
@@ -111,15 +125,19 @@ class TestTraceDecoratorAsync:
         emitter = AsyncMock(spec=HttpEmitter)
         emitter.emit_batch.return_value = 1
         emitter.close.return_value = None
-        client = DexoraClient(emitter=emitter, agent_name="test", flush_threshold=100, scrub_pii=False)
+        client = DexoraClient(
+            emitter=emitter, agent_name="test", flush_threshold=100, scrub_pii=False
+        )
         ids: list[str] = []
 
         @trace(name="op", span_type="chain")
         async def op() -> None:
             pass
 
-        with patch("dexora.sdk.core._default_client", client), \
-             patch.object(DexoraClient, "_add_span", _make_spy(ids, key="id")):
+        with (
+            patch("dexora.sdk.core._default_client", client),
+            patch.object(DexoraClient, "_add_span", _make_spy(ids, key="id")),
+        ):
             await op()
             await op()
 
@@ -132,7 +150,9 @@ class TestTraceDecoratorAsync:
         emitter = AsyncMock(spec=HttpEmitter)
         emitter.emit_batch.return_value = 1
         emitter.close.return_value = None
-        client = DexoraClient(emitter=emitter, agent_name="test", flush_threshold=100, scrub_pii=False)
+        client = DexoraClient(
+            emitter=emitter, agent_name="test", flush_threshold=100, scrub_pii=False
+        )
 
         @trace(name="boom", span_type="tool_call")
         async def boom() -> None:
@@ -148,15 +168,19 @@ class TestTraceDecoratorAsync:
         emitter = AsyncMock(spec=HttpEmitter)
         emitter.emit_batch.return_value = 1
         emitter.close.return_value = None
-        client = DexoraClient(emitter=emitter, agent_name="test", flush_threshold=100, scrub_pii=False)
+        client = DexoraClient(
+            emitter=emitter, agent_name="test", flush_threshold=100, scrub_pii=False
+        )
         captured: list[dict] = []
 
         @trace(name="quiet", span_type="chain", capture_input=False)
         async def quiet(secret: str) -> str:
             return "ok"
 
-        with patch("dexora.sdk.core._default_client", client), \
-             patch.object(DexoraClient, "_add_span", _make_spy(captured)):
+        with (
+            patch("dexora.sdk.core._default_client", client),
+            patch.object(DexoraClient, "_add_span", _make_spy(captured)),
+        ):
             await quiet("password123")
 
         assert captured[0]["input_data"] is None
@@ -166,7 +190,9 @@ class TestTraceDecoratorAsync:
 class TestTraceDecoratorSync:
     def test_sync_function_traced(self) -> None:
         emitter = AsyncMock(spec=HttpEmitter)
-        client = DexoraClient(emitter=emitter, agent_name="test", flush_threshold=100, scrub_pii=False)
+        client = DexoraClient(
+            emitter=emitter, agent_name="test", flush_threshold=100, scrub_pii=False
+        )
 
         @trace(name="sync_add", span_type="chain")
         def sync_add(a: int, b: int) -> int:

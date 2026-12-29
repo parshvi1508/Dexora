@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC
+
 import pytest
 from httpx import AsyncClient
 
@@ -19,9 +21,10 @@ class TestPayloadSizeMiddleware:
 
     @pytest.mark.asyncio
     async def test_warn_large_payload(self, client: AsyncClient) -> None:
-        from datetime import datetime, timezone
+        from datetime import datetime
         from uuid import uuid4
-        now = datetime.now(timezone.utc).isoformat()
+
+        now = datetime.now(UTC).isoformat()
         payload = {
             "id": str(uuid4()),
             "agent_name": "big_agent",

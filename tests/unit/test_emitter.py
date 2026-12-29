@@ -1,7 +1,9 @@
 """Tests for trace emitters."""
 
+from unittest.mock import AsyncMock
+
+import httpx
 import pytest
-from unittest.mock import AsyncMock, patch
 
 from dexora.sdk.emitter import HttpEmitter, RedisEmitter
 
@@ -51,6 +53,45 @@ class TestHttpEmitter:
         await emitter.close()
         mock_client.aclose.assert_called_once()
         assert emitter._client is None
+
+
+class TestBlockingSend:
+    @pytest.mark.parametrize(
+        ("status", "ok", "retryable"),
+        [
+            (201, True, True),
+            (307, False, False),
+            (400, False, False),
+            (401, False, False),
+            (408, False, True),
+            (413, False, False),
+            (422, False, False),
+            (429, False, True),
+            (500, False, True),
+            (503, False, True),
+        ],
+    )
+    def test_status(self, status: int, ok: bool, retryable: bool) -> None:
+        body = {"error": {"code": "X", "message": "told you"}}
+        emitter = HttpEmitter(endpoint="http://x")
+        emitter._sync_client = httpx.Client(
+            transport=httpx.MockTransport(lambda r: httpx.Response(status, json=body))
+        )
+        result = emitter.send({"id": "1"})
+        assert (result.ok, result.status) == (ok, status)
+        if not ok:
+            assert result.retryable is retryable
+        if status == 422:
+            assert result.reason == "told you"
+
+    def test_network_error_is_retryable(self) -> None:
+        def refuse(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("refused")
+
+        emitter = HttpEmitter(endpoint="http://x")
+        emitter._sync_client = httpx.Client(transport=httpx.MockTransport(refuse))
+        result = emitter.send({"id": "1"})
+        assert not result.ok and result.retryable and "refused" in result.reason
 
 
 class TestRedisEmitter:

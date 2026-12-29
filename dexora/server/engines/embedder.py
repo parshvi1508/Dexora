@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from difflib import SequenceMatcher
+from typing import Any
 
 from dexora.server.core.config import settings
 
@@ -18,7 +19,7 @@ _model = None
 _load_attempted = False
 
 
-def _load_model() -> object | None:
+def _load_model() -> Any:
     global _model, _load_attempted
     if _load_attempted:
         return _model
@@ -27,6 +28,7 @@ def _load_model() -> object | None:
         return None
     try:
         from sentence_transformers import SentenceTransformer
+
         _model = SentenceTransformer("all-MiniLM-L6-v2")
         log.info("embedding model loaded: all-MiniLM-L6-v2")
     except ImportError:

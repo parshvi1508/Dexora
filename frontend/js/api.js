@@ -1,94 +1,107 @@
-const API_BASE = window.DEXORA_API_BASE || 'http://localhost:8000/api/v1';
-let apiKey = localStorage.getItem('dexora_api_key') || '';
+// Empty/unset DEXORA_API_BASE means same origin (HF Space serves API + UI together).
+const API_BASE = window.DEXORA_API_BASE || `${window.location.origin}/api/v1`;
+export const API_ORIGIN = API_BASE.replace(/\/api\/v1\/?$/, '');
+
+// The admin key lives in sessionStorage: it is gone when the tab closes.
+const KEY_NAME = 'dexora_api_key';
+
+function storage(action) {
+  try { return action(); } catch { return null; } // storage can be blocked by the browser
+}
+
+storage(() => localStorage.removeItem(KEY_NAME)); // older versions kept the key here
+let apiKey = storage(() => sessionStorage.getItem(KEY_NAME)) || '';
+let authHandler = () => {};
 
 export function setApiKey(key) {
   apiKey = key;
-  localStorage.setItem('dexora_api_key', key);
+  storage(() => sessionStorage.setItem(KEY_NAME, key));
+}
+
+export function forgetApiKey() {
+  apiKey = '';
+  storage(() => sessionStorage.removeItem(KEY_NAME));
 }
 
 export function getApiKey() {
   return apiKey;
 }
 
-async function request(path, opts = {}) {
-  const url = `${API_BASE}${path}`;
-  const headers = { 'Content-Type': 'application/json' };
-  if (apiKey) headers['X-API-Key'] = apiKey;
+/** Called with 401 or 403 when the server refuses the current key. */
+export function onAuthError(fn) {
+  authHandler = fn;
+}
 
-  const res = await fetch(url, { ...opts, headers: { ...headers, ...opts.headers } });
+async function request(path, { acceptStatus, ...opts } = {}) {
+  const keyUsed = apiKey;
+  const headers = { ...opts.headers };
+  if (opts.body) headers['Content-Type'] = 'application/json';
+  if (keyUsed) headers['X-API-Key'] = keyUsed;
 
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    const err = new Error(body?.error?.message || `HTTP ${res.status}`);
-    err.status = res.status;
-    err.code = body?.error?.code;
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { ...opts, headers });
+  } catch {
+    const err = new Error('Cannot reach the Dexora API. Is the server running?');
+    err.status = 0;
     throw err;
   }
 
-  if (res.status === 204 || res.status === 304) return null;
+  if (!res.ok && res.status !== acceptStatus) {
+    const body = await res.json().catch(() => null);
+    const detail = typeof body?.detail === 'string' ? body.detail : null;
+    const err = new Error(String(body?.error?.message || detail || `HTTP ${res.status}`));
+    err.status = res.status;
+    err.code = body?.error?.code;
+    // Ignore a late refusal of a key that has since been replaced.
+    if ((res.status === 401 || res.status === 403) && keyUsed === apiKey) authHandler(res.status);
+    throw err;
+  }
+
+  if (res.status === 204) return null;
   return res.json();
 }
 
-export async function getHealth() {
-  return request('/health');
+function query(params) {
+  const qs = new URLSearchParams();
+  for (const [name, value] of Object.entries(params)) if (value) qs.set(name, value);
+  return qs.size ? `?${qs}` : '';
 }
 
-export async function getMetrics() {
-  return request('/metrics');
-}
+const id = encodeURIComponent;
 
-export async function listTraces({ cursor, limit = 20, agentName, status } = {}) {
-  const params = new URLSearchParams();
-  if (cursor) params.set('cursor', cursor);
-  if (limit) params.set('limit', limit);
-  if (agentName) params.set('agent_name', agentName);
-  if (status) params.set('status', status);
-  const qs = params.toString();
-  return request(`/traces${qs ? '?' + qs : ''}`);
-}
+// 503 still carries a body that says what is down.
+export const getHealth = () => request('/health', { acceptStatus: 503 });
+export const getMetrics = () => request('/metrics');
 
-export async function getTrace(traceId) {
-  return request(`/traces/${traceId}`);
-}
+export const listChecks = ({ cursor, limit = 20, verdict, status, agentName } = {}) =>
+  request(`/checks${query({ cursor, limit, verdict, status, agent_name: agentName })}`);
+export const getCheck = (traceId) => request(`/traces/${id(traceId)}/check`);
+export const runCheck = (traceId) => request(`/traces/${id(traceId)}/check`, { method: 'POST' });
 
-export async function listSpans(traceId) {
-  return request(`/traces/${traceId}/spans`);
-}
+export const listTraces = ({ cursor, limit = 20, agentName } = {}) =>
+  request(`/traces${query({ cursor, limit, agent_name: agentName })}`);
+export const getTrace = (traceId) => request(`/traces/${id(traceId)}`);
+export const deleteTrace = (traceId) => request(`/traces/${id(traceId)}`, { method: 'DELETE' });
 
-export async function getAttribution(spanId) {
-  return request(`/spans/${spanId}/attribution`);
-}
-
-export async function triggerAttribution(spanId, method = 'perturbation') {
-  return request('/attribution/compute', {
-    method: 'POST',
-    body: JSON.stringify({ span_id: spanId, method }),
-  });
-}
-
-export async function getCounterfactual(spanId, segmentIndex) {
-  return request('/attribution/counterfactual', {
+export const getAttribution = (spanId) => request(`/spans/${id(spanId)}/attribution`);
+export const triggerAttribution = (spanId, method = 'perturbation') =>
+  request('/attribution/compute', { method: 'POST', body: JSON.stringify({ span_id: spanId, method }) });
+export const getCounterfactual = (spanId, segmentIndex) =>
+  request('/attribution/counterfactual', {
     method: 'POST',
     body: JSON.stringify({ span_id: spanId, remove_segment_index: segmentIndex }),
   });
-}
 
-export async function getDrift(agentName) {
-  return request(`/drift/${encodeURIComponent(agentName)}`);
-}
-
-export async function createBaseline(agentName, minSamples = 50) {
-  return request('/drift/baseline', {
-    method: 'POST',
-    body: JSON.stringify({ agent_name: agentName, min_samples: minSamples }),
-  });
-}
-
-// WebSocket
-let ws = null;
-let wsReconnectDelay = 1000;
-let wsPingTimer = null;
+// ── WebSocket ──
 const WS_PING_INTERVAL = 30000;
+const WS_MAX_DELAY = 30000;
+const WS_INVALID_TOKEN = 4001;
+
+let ws = null;
+let wsDelay = 1000;
+let wsPingTimer = null;
+let wsRetryTimer = null;
 const wsListeners = new Set();
 
 export function onWsEvent(fn) {
@@ -96,58 +109,52 @@ export function onWsEvent(fn) {
   return () => wsListeners.delete(fn);
 }
 
-function startPing() {
-  stopPing();
-  wsPingTimer = setInterval(() => {
-    if (ws?.readyState === WebSocket.OPEN) ws.send('ping');
-  }, WS_PING_INTERVAL);
-}
-
-function stopPing() {
-  if (wsPingTimer) { clearInterval(wsPingTimer); wsPingTimer = null; }
+function setWsStatus(live) {
+  const dot = document.getElementById('ws-indicator');
+  dot?.classList.toggle('connected', live);
+  dot?.classList.toggle('disconnected', !live);
+  const label = document.getElementById('ws-label');
+  if (label) label.textContent = live ? 'live' : 'offline';
 }
 
 export function connectWs() {
+  disconnectWs();
   if (!apiKey) return;
-  const wsBase = API_BASE.replace(/^http/, 'ws').replace(/\/api\/v1$/, '');
-  const url = `${wsBase}/api/v1/ws/traces?token=${encodeURIComponent(apiKey)}`;
 
-  try { ws?.close(); } catch {}
+  const url = `${API_ORIGIN.replace(/^http/, 'ws')}/api/v1/ws/traces?token=${encodeURIComponent(apiKey)}`;
+  let socket;
+  try { socket = new WebSocket(url); } catch { return; }
+  ws = socket;
 
-  ws = new WebSocket(url);
-
-  ws.onopen = () => {
-    wsReconnectDelay = 1000;
-    startPing();
-    document.getElementById('ws-indicator')?.classList.replace('disconnected', 'connected');
-    const label = document.getElementById('ws-label');
-    if (label) label.textContent = 'live';
+  socket.onopen = () => {
+    wsDelay = 1000;
+    setWsStatus(true);
+    wsPingTimer = setInterval(() => {
+      if (socket.readyState === WebSocket.OPEN) socket.send('ping');
+    }, WS_PING_INTERVAL);
   };
 
-  ws.onmessage = (e) => {
+  socket.onmessage = (e) => {
     if (e.data === 'pong') return;
-    try {
-      const msg = JSON.parse(e.data);
-      wsListeners.forEach(fn => fn(msg));
-    } catch {}
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+    wsListeners.forEach((fn) => fn(msg));
   };
 
-  ws.onclose = () => {
-    stopPing();
-    document.getElementById('ws-indicator')?.classList.replace('connected', 'disconnected');
-    const label = document.getElementById('ws-label');
-    if (label) label.textContent = 'offline';
-    setTimeout(() => {
-      wsReconnectDelay = Math.min(wsReconnectDelay * 2, 30000);
-      connectWs();
-    }, wsReconnectDelay);
+  socket.onclose = (e) => {
+    if (ws !== socket) return; // replaced or closed on purpose
+    disconnectWs();
+    if (e.code === WS_INVALID_TOKEN) return;
+    wsRetryTimer = setTimeout(connectWs, wsDelay);
+    wsDelay = Math.min(wsDelay * 2, WS_MAX_DELAY);
   };
-
-  ws.onerror = () => ws?.close();
 }
 
 export function disconnectWs() {
-  stopPing();
-  try { ws?.close(); } catch {}
+  clearInterval(wsPingTimer);
+  clearTimeout(wsRetryTimer);
+  const old = ws;
   ws = null;
+  try { old?.close(); } catch { /* already closed */ }
+  setWsStatus(false);
 }

@@ -5,7 +5,7 @@ One command: python -m demo.run_agent
 
 Requires:
   - Dexora backend running (docker-compose up)
-  - GROQ_API_KEY env var set (free tier)
+  - GROQ_API_KEY env var set (free tier), optionally GROQ_MODEL
   - DEXORA_API_KEY env var set (admin scope)
 """
 
@@ -17,14 +17,14 @@ import os
 import sys
 import time
 
-from dotenv import load_dotenv
-load_dotenv()
-
 import httpx
+from dotenv import load_dotenv
 
 from demo.agent import DEMO_QUERIES, build_chain, build_vectorstore
 from dexora.sdk import init as dexora_init
 from dexora.sdk.adapters.langchain import DexoraCallbackHandler
+
+load_dotenv()
 
 logging.basicConfig(
     level=logging.INFO,
@@ -75,7 +75,7 @@ async def _check_health() -> bool:
 async def _run_queries(chain, handler: DexoraCallbackHandler) -> list[dict]:
     results = []
     for i, query in enumerate(DEMO_QUERIES, 1):
-        print(f"\n[{i}/{len(DEMO_QUERIES)}] Query: \"{query}\"")
+        print(f'\n[{i}/{len(DEMO_QUERIES)}] Query: "{query}"')
         t0 = time.perf_counter()
 
         try:
@@ -102,7 +102,9 @@ async def _trigger_attribution() -> dict | None:
     """Find first LLM span and trigger attribution."""
     headers = {"X-API-Key": DEXORA_API_KEY}
     async with httpx.AsyncClient(timeout=30, base_url=DEXORA_ENDPOINT) as c:
-        r = await c.get("/api/v1/traces", params={"agent_name": AGENT_NAME, "limit": 1}, headers=headers)
+        r = await c.get(
+            "/api/v1/traces", params={"agent_name": AGENT_NAME, "limit": 1}, headers=headers
+        )
         if r.status_code != 200:
             print(f"[WARN] Cannot list traces: {r.status_code}")
             return None
@@ -144,13 +146,16 @@ async def _trigger_attribution() -> dict | None:
                 segments = attr.get("input_segments", [])
                 scores = attr.get("scores", [])
                 if segments and scores:
-                    print(f"  → Attribution scores:")
+                    print("  → Attribution scores:")
                     for seg, score in zip(segments, scores):
                         label = "← HIGH" if score > 0.4 else ""
                         print(f"     {seg}: {score:.3f} {label}")
                     return attr
                 else:
-                    print("  → Attribution still computing (check /api/v1/spans/{span_id}/attribution later)")
+                    print(
+                        "  → Attribution still computing, "
+                        f"check /api/v1/spans/{span_id}/attribution later"
+                    )
             else:
                 print(f"  → Attribution not ready yet (status {r4.status_code})")
         else:
@@ -211,7 +216,7 @@ async def main() -> None:
     print(f"  → Vector store ready ({time.perf_counter() - t0:.1f}s)")
 
     print("\n[2/4] Running queries through RAG agent...")
-    chain = build_chain(vectorstore, handler)
+    chain = build_chain(vectorstore)
     await _run_queries(chain, handler)
 
     await client.flush()

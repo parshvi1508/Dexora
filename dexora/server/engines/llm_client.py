@@ -2,7 +2,8 @@
 
 Supports: Groq (free tier), fallback (no API).
 Provider selected via LLM_PROVIDER env var.
-Retry with exponential backoff on transient errors (429, 500, 502, 503).
+Retry with exponential backoff on timeouts, connection errors, 429 and 5xx.
+Other 4xx responses raise at once: repeating a bad request cannot fix it.
 """
 
 from __future__ import annotations
@@ -61,33 +62,20 @@ class GroqClient(BaseLLMClient):
         }
         last_exc: Exception | None = None
         for attempt in range(MAX_RETRIES):
+            if attempt:
+                await asyncio.sleep(BASE_BACKOFF * 2 ** (attempt - 1))
             try:
-                resp = await self._client.post(
-                    self._url, headers=self._headers, json=payload
-                )
-                if resp.status_code in RETRYABLE_STATUS:
-                    wait = BASE_BACKOFF * (2**attempt)
-                    log.warning(
-                        "LLM %d on attempt %d, retry in %.1fs",
-                        resp.status_code, attempt + 1, wait,
-                    )
-                    await asyncio.sleep(wait)
-                    continue
-                resp.raise_for_status()
-                data = orjson.loads(resp.content)
-                return data["choices"][0]["message"]["content"]
-            except httpx.TimeoutException as exc:
+                resp = await self._client.post(self._url, headers=self._headers, json=payload)
+            except httpx.TransportError as exc:
                 last_exc = exc
-                wait = BASE_BACKOFF * (2**attempt)
-                log.warning("LLM timeout attempt %d, retry in %.1fs", attempt + 1, wait)
-                await asyncio.sleep(wait)
-            except httpx.HTTPStatusError as exc:
-                if exc.response.status_code in RETRYABLE_STATUS:
-                    last_exc = exc
-                    wait = BASE_BACKOFF * (2**attempt)
-                    await asyncio.sleep(wait)
-                    continue
-                raise
+                log.warning("LLM %s on attempt %d", type(exc).__name__, attempt + 1)
+                continue
+            if resp.status_code in RETRYABLE_STATUS:
+                last_exc = None
+                log.warning("LLM %d on attempt %d", resp.status_code, attempt + 1)
+                continue
+            resp.raise_for_status()
+            return orjson.loads(resp.content)["choices"][0]["message"]["content"]
         raise last_exc or RuntimeError("LLM retries exhausted")
 
     async def close(self) -> None:

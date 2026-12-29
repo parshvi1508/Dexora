@@ -15,6 +15,7 @@ pip install dexora
 2. Add two lines to your agent code:
    ```python
    from dexora.sdk.adapters.langchain import DexoraCallbackHandler
+
    handler = DexoraCallbackHandler()
    ```
 3. Pass the handler as a callback to your agent chain.
