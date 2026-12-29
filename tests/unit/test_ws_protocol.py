@@ -55,10 +55,25 @@ class TestConnectionManager:
         await mgr.connect(ws1, "1.1.1.1")
         await mgr.connect(ws2, "2.2.2.2")
 
-        data = {"event": "trace:new", "data": {"trace_id": "abc"}}
+        data = {"event": "trace:new", "data": {"trace_id": "abc", "tenant_id": "default"}}
         await mgr.broadcast(data)
         ws1.send_json.assert_called_once_with(data)
         ws2.send_json.assert_called_once_with(data)
+
+    @pytest.mark.asyncio
+    async def test_broadcast_stays_within_the_tenant(self) -> None:
+        mgr = ConnectionManager()
+        ws_a, ws_b = AsyncMock(), AsyncMock()
+        await mgr.connect(ws_a, "1.1.1.1", "tenant-a")
+        await mgr.connect(ws_b, "2.2.2.2", "tenant-b")
+
+        await mgr.broadcast({"event": "trace:new", "data": {"tenant_id": "tenant-a"}})
+        ws_a.send_json.assert_called_once()
+        # An event that names no tenant, such as one from RedisEmitter, reaches nobody.
+        await mgr.broadcast({"event": "trace:new", "data": {"trace_id": "x"}})
+        await mgr.broadcast({"event": "trace:new", "data": ["x"]})
+        ws_a.send_json.assert_called_once()
+        ws_b.send_json.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_broadcast_prunes_dead(self) -> None:
@@ -70,7 +85,7 @@ class TestConnectionManager:
         await mgr.connect(ws_dead, "2.2.2.2")
         assert mgr.total == 2
 
-        await mgr.broadcast({"event": "test"})
+        await mgr.broadcast({"event": "test", "data": {"tenant_id": "default"}})
         assert mgr.total == 1
 
     @pytest.mark.asyncio
@@ -90,7 +105,7 @@ class TestBroadcastEnvelope:
 
         envelope = {
             "event": "trace:new",
-            "data": {"trace_id": "test-123"},
+            "data": {"trace_id": "test-123", "tenant_id": "default"},
             "timestamp": datetime.now(UTC).isoformat(),
         }
         await mgr.broadcast(envelope)

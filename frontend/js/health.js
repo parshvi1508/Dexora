@@ -32,12 +32,18 @@ export async function loadHealth() {
     card('Active tasks', num(health.active_tasks)));
 
   try {
-    const metrics = await api.getMetrics();
+    const stats = await api.getObservability();
     if (!active()) return;
-    const rows = Object.entries(metrics || {});
+    cards.append(
+      card('Traces per minute', num(stats?.ingestion?.traces_per_minute)),
+      card('Failed jobs waiting', stats?.dlq_depth ?? '—', stats?.dlq_depth ? 'degraded' : ''));
+    const rows = Object.entries(stats?.request_latency || {});
     metricsBox.replaceChildren(rows.length ? metricsTable(rows) : h('p', { class: 'empty-hint' }, 'No metrics collected yet.'));
   } catch (err) {
-    if (active()) metricsBox.replaceChildren(h('p', { class: 'cf-error' }, `Could not load metrics: ${err.message}`));
+    if (!active()) return;
+    metricsBox.replaceChildren(err.status === 403
+      ? h('p', { class: 'empty-hint' }, 'Server metrics are visible to the server operator only.')
+      : h('p', { class: 'cf-error' }, `Could not load metrics: ${err.message}`));
   }
 }
 

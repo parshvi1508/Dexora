@@ -9,12 +9,15 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from dexora.server.core.auth import (
+    AuthContext,
     create_api_key,
     ensure_bootstrap_key,
     hash_api_key,
     require_admin,
 )
 from dexora.server.core.blob import BlobStore, R2Config
+
+ADMIN = AuthContext("admin", "default", uuid.uuid4())
 
 
 class FakeDB:
@@ -55,7 +58,7 @@ def _app_with(db) -> object:
     app.state.db = db
     app.state.redis = FakeRedis()
     app.state.blob = BlobStore(R2Config("", "", "", ""))
-    app.dependency_overrides[require_admin] = lambda: "admin"
+    app.dependency_overrides[require_admin] = lambda: ADMIN
     return app
 
 
@@ -127,7 +130,7 @@ async def test_create_api_key_stores_hash_only() -> None:
     raw = await create_api_key(db, "ingest", "ci")
     assert raw.startswith("dxr_")
     _, args = db.executed[0]
-    assert args == (hash_api_key(raw), "ingest", "ci")
+    assert args == (hash_api_key(raw), "ingest", "ci", "default")
     assert raw not in args
 
 
@@ -137,6 +140,9 @@ async def test_create_api_key_rejects_bad_scope_and_prefix() -> None:
         await create_api_key(FakeDB(), "root", "x")
     with pytest.raises(ValueError):
         await create_api_key(FakeDB(), "admin", "x", raw_key="nope")
+    for tenant in ("", "Acme", "a b", "a" * 65, "a\n"):
+        with pytest.raises(ValueError):
+            await create_api_key(FakeDB(), "admin", "x", tenant_id=tenant)
 
 
 @pytest.mark.asyncio

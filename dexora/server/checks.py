@@ -18,7 +18,7 @@ import orjson
 from dexora.server.core.blob import BlobStore
 from dexora.server.core.config import settings
 from dexora.server.core.db import DatabasePool
-from dexora.server.core.jsonsafe import clean_json
+from dexora.server.core.jsonsafe import clean_json, loads
 
 log = logging.getLogger(__name__)
 
@@ -33,8 +33,8 @@ Notify = Callable[[str, dict], Awaitable[None]]
 # same content again changes nothing. New content starts over, also when a check is running: that
 # worker loses its lock, so it cannot store a verdict on the old answer.
 ENQUEUE_SQL = """
-    INSERT INTO hallucination_checks (trace_id, input_hash)
-    SELECT $1::uuid, $2::text WHERE EXISTS (
+    INSERT INTO hallucination_checks (trace_id, tenant_id, input_hash)
+    SELECT t.id, t.tenant_id, $2::text FROM traces t WHERE t.id = $1::uuid AND EXISTS (
         SELECT 1 FROM spans WHERE trace_id = $1::uuid AND span_type = 'retrieval')
     ON CONFLICT (trace_id) DO UPDATE SET
         status='pending', verdict=NULL, faithfulness=NULL, claims='[]', question=NULL,
@@ -58,7 +58,7 @@ CLAIM_SQL = f"""
            OR (status = 'running' AND locked_at < now() - interval '{STALE_AFTER}')
         ORDER BY next_attempt_at
         LIMIT 1 FOR UPDATE SKIP LOCKED)
-    RETURNING trace_id, attempts, locked_at"""
+    RETURNING trace_id, tenant_id, attempts, locked_at"""
 
 
 _wakeups: set[asyncio.Event] = set()
@@ -72,10 +72,6 @@ def wake_workers() -> None:
 
 class PayloadUnavailable(Exception):
     """An offloaded span payload could not be read."""
-
-
-def loads(value: Any) -> Any:
-    return orjson.loads(value) if isinstance(value, (str, bytes)) else value
 
 
 def judge_ready() -> bool:
@@ -171,7 +167,7 @@ async def process_next(db: DatabasePool, blob: BlobStore, notify: Notify) -> boo
         if attempt > settings.check_max_attempts:
             await _finish(db, trace_id, lock, "error", error="check did not finish after retries")
         else:
-            await _run_check(db, blob, notify, trace_id, attempt, lock)
+            await _run_check(db, blob, notify, trace_id, job["tenant_id"], attempt, lock)
     except asyncio.CancelledError:
         # Shutdown: hand the job back so the next start picks it up at once.
         await asyncio.shield(
@@ -188,7 +184,13 @@ async def process_next(db: DatabasePool, blob: BlobStore, notify: Notify) -> boo
 
 
 async def _run_check(
-    db: DatabasePool, blob: BlobStore, notify: Notify, trace_id: UUID, attempt: int, lock: datetime
+    db: DatabasePool,
+    blob: BlobStore,
+    notify: Notify,
+    trace_id: UUID,
+    tenant_id: str,
+    attempt: int,
+    lock: datetime,
 ) -> None:
     from dexora.server.engines.faithfulness import JudgeError, check_faithfulness
 
@@ -244,6 +246,7 @@ async def _run_check(
             "check:ready",
             {
                 "trace_id": str(trace_id),
+                "tenant_id": tenant_id,
                 "verdict": data["verdict"],
                 "faithfulness": data["faithfulness"],
             },
@@ -299,6 +302,7 @@ def alert_request(row: Any) -> tuple[bytes, dict[str, str]]:
         payload |= {
             "event": "check.unsupported",
             "trace_id": str(row["trace_id"]),
+            "tenant_id": row["tenant_id"],
             "agent_name": row["agent_name"],
             "faithfulness": row["faithfulness"],
             "unsupported_claims": claims,
@@ -325,7 +329,8 @@ async def send_next_alert(db: DatabasePool, client: httpx.AsyncClient) -> bool:
                SELECT trace_id FROM hallucination_checks
                WHERE alert_status = 'pending' AND alert_next_at <= now()
                ORDER BY alert_next_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-           RETURNING c.trace_id, c.claims, c.faithfulness, c.alert_attempts, t.agent_name"""
+           RETURNING c.trace_id, c.claims, c.faithfulness, c.alert_attempts,
+                     t.agent_name, t.tenant_id"""
     )
     if row is None:
         return False
@@ -351,8 +356,17 @@ async def send_next_alert(db: DatabasePool, client: httpx.AsyncClient) -> bool:
     return True
 
 
-async def delete_trace(db: DatabasePool, blob: BlobStore, trace_id: UUID) -> bool:
-    """Delete a trace and its offloaded payloads. Blobs go first so none is orphaned."""
+async def delete_trace(
+    db: DatabasePool, blob: BlobStore, trace_id: UUID, tenant_id: str | None = None
+) -> bool:
+    """Delete a trace and its offloaded payloads. Blobs go first so none is orphaned.
+
+    With a tenant, only a trace of that tenant is deleted. Retention passes none.
+    """
+    if tenant_id is not None and not await db.fetchval(
+        "SELECT 1 FROM traces WHERE id=$1 AND tenant_id=$2", trace_id, tenant_id
+    ):
+        return False
     rows = await db.fetch(
         "SELECT payload_url FROM spans WHERE trace_id=$1 AND payload_url IS NOT NULL", trace_id
     )

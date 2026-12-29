@@ -13,6 +13,12 @@ from dexora.server.core.config import Settings
 
 log = logging.getLogger(__name__)
 
+STREAM_MAX_LENGTH = 10_000  # old entries are trimmed, so the free tier cannot fill up
+
+
+def attribution_key(tenant_id: str, span_id: object) -> str:
+    return f"attribution:{tenant_id}:{span_id}"
+
 
 class RedisUnavailable(Exception):
     """Raised when Redis client not connected and operation attempted."""
@@ -115,6 +121,42 @@ class RedisClient:
         if not self.available:
             return None
         return self.client.pubsub()
+
+    # --- streams: a durable queue with acknowledgement (ADR-063) ---
+
+    async def xadd(self, stream: str, data: dict) -> str:
+        """Append to a stream. Raises, so the caller can use another route."""
+        fields: dict[Any, Any] = {"data": orjson.dumps(data, default=str).decode()}
+        return str(
+            await self.client.xadd(stream, fields, maxlen=STREAM_MAX_LENGTH, approximate=True)
+        )
+
+    async def ensure_group(self, stream: str, group: str) -> None:
+        try:
+            await self.client.xgroup_create(stream, group, id="0", mkstream=True)
+        except aioredis.ResponseError as exc:
+            if "BUSYGROUP" not in str(exc):
+                raise
+
+    async def xreadgroup(
+        self, stream: str, group: str, consumer: str, count: int = 10, block_ms: int = 5000
+    ) -> list[tuple[str, dict]]:
+        resp: Any = await self.client.xreadgroup(
+            group, consumer, {stream: ">"}, count=count, block=block_ms
+        )
+        return [entry for _, messages in resp or [] for entry in messages]
+
+    async def xack(self, stream: str, group: str, entry_id: str) -> None:
+        await self.client.xack(stream, group, entry_id)
+
+    async def xautoclaim(
+        self, stream: str, group: str, consumer: str, min_idle_ms: int, count: int = 10
+    ) -> list[tuple[str, dict]]:
+        """Take over entries another consumer read but did not finish."""
+        reply: Any = await self.client.xautoclaim(
+            stream, group, consumer, min_idle_time=min_idle_ms, count=count
+        )
+        return [(entry_id, fields) for entry_id, fields in reply[1] if fields]
 
     async def push_dlq(self, queue: str, data: dict) -> None:
         if not self.available:

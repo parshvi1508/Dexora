@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import pytest
 import pytest_asyncio
@@ -50,6 +50,16 @@ async def client(app) -> AsyncIterator[AsyncClient]:
         transport=ASGITransport(app=app), base_url="http://test", headers={"X-API-Key": key}
     ) as ac:
         yield ac
+
+
+@pytest.fixture
+def make_api_key(app) -> Callable[..., Awaitable[str]]:
+    async def make(scope: str = "admin", tenant_id: str = "default") -> str:
+        return await create_api_key(
+            app.state.db, scope, f"{tenant_id}-{scope}", tenant_id=tenant_id
+        )
+
+    return make
 
 
 @pytest.fixture

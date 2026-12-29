@@ -8,15 +8,17 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 import orjson
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from dexora.server.core.auth import require_admin
+from dexora.server.core.auth import AuthContext, require_admin
 from dexora.server.core.errors import soft_endpoint
+from dexora.server.core.jsonsafe import loads
+from dexora.server.core.redis import attribution_key
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -43,7 +45,7 @@ async def export_traces_for_attribution(
     request: Request,
     needs_attribution: bool = Query(True),
     limit: int = Query(100, ge=1, le=1000),
-    _scope: str = Depends(require_admin),
+    ctx: AuthContext = Depends(require_admin),
 ) -> dict | JSONResponse:
     db = request.app.state.db
 
@@ -51,18 +53,10 @@ async def export_traces_for_attribution(
                       s.input_data, s.output_data, s.model, t.agent_name
                FROM spans s JOIN traces t ON s.trace_id = t.id
                WHERE s.input_data IS NOT NULL AND s.output_data IS NOT NULL
-                 AND s.span_type = 'llm_call'"""
+                 AND s.span_type = 'llm_call' AND s.tenant_id = $2"""
     if needs_attribution:
         base += " AND NOT EXISTS (SELECT 1 FROM attributions a WHERE a.span_id = s.id)"
-    rows = await db.fetch(base + " ORDER BY s.started_at DESC LIMIT $1", limit)
-
-    def _decode(val: object) -> object:
-        if isinstance(val, (str, bytes)):
-            try:
-                return orjson.loads(val)
-            except Exception:
-                return str(val)
-        return val
+    rows = await db.fetch(base + " ORDER BY s.started_at DESC LIMIT $1", limit, ctx.tenant_id)
 
     traces = [
         {
@@ -72,14 +66,14 @@ async def export_traces_for_attribution(
             "name": r["name"],
             "span_type": r["span_type"],
             "model": r["model"],
-            "input_data": _decode(r["input_data"]),
-            "output_data": _decode(r["output_data"]),
+            "input_data": loads(r["input_data"]),
+            "output_data": loads(r["output_data"]),
         }
         for r in rows
     ]
 
     log.info("kaggle export: %d spans (needs_attribution=%s)", len(traces), needs_attribution)
-    return {"spans": traces, "count": len(traces), "exported_at": datetime.utcnow().isoformat()}
+    return {"spans": traces, "count": len(traces), "exported_at": datetime.now(UTC).isoformat()}
 
 
 @router.post("/attributions/import", status_code=201, response_model=None)
@@ -87,7 +81,7 @@ async def export_traces_for_attribution(
 async def import_kaggle_attributions(
     payload: KaggleImportPayload,
     request: Request,
-    _scope: str = Depends(require_admin),
+    ctx: AuthContext = Depends(require_admin),
 ) -> dict | JSONResponse:
     db = request.app.state.db
     imported = 0
@@ -96,7 +90,9 @@ async def import_kaggle_attributions(
 
     for item in payload.attributions:
         try:
-            span_exists = await db.fetchval("SELECT 1 FROM spans WHERE id=$1", item.span_id)
+            span_exists = await db.fetchval(
+                "SELECT 1 FROM spans WHERE id=$1 AND tenant_id=$2", item.span_id, ctx.tenant_id
+            )
             if not span_exists:
                 skipped += 1
                 errors.append(f"span {item.span_id} not found")
@@ -122,10 +118,12 @@ async def import_kaggle_attributions(
                 orjson.dumps(item.scores).decode(),
                 item.confidence,
             )
+            await request.app.state.redis.delete(attribution_key(ctx.tenant_id, item.span_id))
             imported += 1
         except Exception as exc:
             skipped += 1
-            errors.append(f"span {item.span_id}: {exc}")
+            log.warning("kaggle import failed span=%s: %s", item.span_id, exc)
+            errors.append(f"span {item.span_id}: could not be stored")
 
     log.info("kaggle import: %d imported, %d skipped", imported, skipped)
     return {

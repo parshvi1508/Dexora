@@ -20,6 +20,7 @@ from difflib import SequenceMatcher
 
 import orjson
 
+from dexora.server.core.blob import BlobStore
 from dexora.server.core.config import settings
 from dexora.server.core.db import DatabasePool
 from dexora.server.engines.llm_client import BaseLLMClient, create_client
@@ -294,17 +295,16 @@ async def compute_counterfactual(
     db: DatabasePool,
     span_id: uuid.UUID,
     remove_segment_index: int,
+    blob: BlobStore | None = None,
 ) -> dict | None:
     """Counterfactual replay: remove a specific segment, re-run LLM, return delta."""
     if not _llm.available:
         return {"error": "XAI_LLM_API_KEY not configured"}
     try:
-        row = await db.fetchrow("SELECT input_data,output_data FROM spans WHERE id=$1", span_id)
-        if not row:
+        texts = await _span_texts(db, blob, span_id)
+        if texts is None:
             return None
-
-        input_text = _load_field(row["input_data"])
-        original_output = _load_field(row["output_data"])
+        input_text, original_output = texts
 
         engine = PerturbationEngine()
         segs = engine._segment(input_text, settings.xai_max_segments)
@@ -333,6 +333,23 @@ async def compute_counterfactual(
     except Exception as exc:
         log.error("counterfactual failed span=%s: %s", span_id, exc)
         return {"error": str(exc)}
+
+
+async def _span_texts(
+    db: DatabasePool, blob: BlobStore | None, span_id: uuid.UUID
+) -> tuple[str, str] | None:
+    """Input and output of a span, also when they were moved to blob storage."""
+    row = await db.fetchrow(
+        "SELECT input_data,output_data,payload_url,payload_inline FROM spans WHERE id=$1", span_id
+    )
+    if not row:
+        return None
+    data = {"input": row["input_data"], "output": row["output_data"]}
+    if row.get("payload_url") and not row.get("payload_inline"):
+        if blob is None or not blob.available:
+            raise RuntimeError("the span payload is in blob storage, which is not configured")
+        data = await blob.get_payload(row["payload_url"])
+    return _load_field(data.get("input")), _load_field(data.get("output"))
 
 
 def _load_field(val: object) -> str:
@@ -386,17 +403,16 @@ async def compute_attribution(
     span_id: uuid.UUID,
     method: str = "perturbation",
     max_segments: int = 100,
+    blob: BlobStore | None = None,
 ) -> dict | None:
     """Compute and store one attribution. None means the span does not exist; errors raise."""
     async with _sem:
-        row = await db.fetchrow("SELECT input_data,output_data FROM spans WHERE id=$1", span_id)
-        if not row:
+        texts = await _span_texts(db, blob, span_id)
+        if texts is None:
             return None
 
         engine = get_engine(method, db)
-        result = await engine.compute(
-            _load_field(row["input_data"]), _load_field(row["output_data"]), max_segments
-        )
+        result = await engine.compute(*texts, max_segments)
 
         attr_id = uuid.uuid4()
         await db.execute(

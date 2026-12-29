@@ -32,7 +32,7 @@ export function onAuthError(fn) {
   authHandler = fn;
 }
 
-async function request(path, { acceptStatus, ...opts } = {}) {
+async function request(path, { acceptStatus, mayBeForbidden, ...opts } = {}) {
   const keyUsed = apiKey;
   const headers = { ...opts.headers };
   if (opts.body) headers['Content-Type'] = 'application/json';
@@ -54,7 +54,8 @@ async function request(path, { acceptStatus, ...opts } = {}) {
     err.status = res.status;
     err.code = body?.error?.code;
     // Ignore a late refusal of a key that has since been replaced.
-    if ((res.status === 401 || res.status === 403) && keyUsed === apiKey) authHandler(res.status);
+    const refused = res.status === 401 || (res.status === 403 && !mayBeForbidden);
+    if (refused && keyUsed === apiKey) authHandler(res.status);
     throw err;
   }
 
@@ -72,7 +73,8 @@ const id = encodeURIComponent;
 
 // 503 still carries a body that says what is down.
 export const getHealth = () => request('/health', { acceptStatus: 503 });
-export const getMetrics = () => request('/metrics');
+// Only the server operator may read this; a tenant's admin key gets 403 and stays signed in.
+export const getObservability = () => request('/observability', { mayBeForbidden: true });
 
 export const listChecks = ({ cursor, limit = 20, verdict, status, agentName } = {}) =>
   request(`/checks${query({ cursor, limit, verdict, status, agent_name: agentName })}`);
@@ -82,6 +84,7 @@ export const runCheck = (traceId) => request(`/traces/${id(traceId)}/check`, { m
 export const listTraces = ({ cursor, limit = 20, agentName } = {}) =>
   request(`/traces${query({ cursor, limit, agent_name: agentName })}`);
 export const getTrace = (traceId) => request(`/traces/${id(traceId)}`);
+export const getReplay = (traceId) => request(`/traces/${id(traceId)}/replay`);
 export const deleteTrace = (traceId) => request(`/traces/${id(traceId)}`, { method: 'DELETE' });
 
 export const getAttribution = (spanId) => request(`/spans/${id(spanId)}/attribution`);

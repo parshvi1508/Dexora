@@ -112,6 +112,7 @@ export async function loadTraceDetail(traceId) {
       h('h2', {}, 'Spans'),
       spans.length ? waterfall(spans) : h('p', { class: 'empty-hint' }, 'No spans recorded.')),
     h('div', { class: 'danger-row' },
+      h('button', { class: 'btn btn-secondary', type: 'button', onClick: () => downloadReplay(traceId) }, 'Download replay'),
       h('button', { class: 'btn btn-danger', type: 'button', onClick: (e) => removeTrace(traceId, e.currentTarget) }, 'Delete trace')));
   mountCheckSummary(traceId, check);
 }
@@ -120,6 +121,21 @@ function metaCard(label, value, cls = '') {
   return h('div', { class: 'meta-card' },
     h('div', { class: 'meta-label' }, label),
     h('div', { class: `meta-value wrap ${cls}` }, value));
+}
+
+/** Save the inputs, outputs and span tree as JSON, to run the agent again on the same input. */
+async function downloadReplay(traceId) {
+  try {
+    const bundle = await api.getReplay(traceId);
+    const url = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `dexora-replay-${shortId(traceId)}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (err) {
+    toast(`Could not get the replay: ${err.message}`, 'error');
+  }
 }
 
 async function removeTrace(traceId, btn) {

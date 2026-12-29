@@ -11,11 +11,12 @@ import logging
 import math
 import uuid
 from datetime import UTC, datetime
-from typing import Any
 
 import orjson
 
+from dexora.server.core.auth import DEFAULT_TENANT
 from dexora.server.core.db import DatabasePool
+from dexora.server.core.jsonsafe import loads
 from dexora.server.core.redis import RedisClient
 
 log = logging.getLogger(__name__)
@@ -66,25 +67,21 @@ class DriftDetector:
         return kl is not None and kl > self._threshold, kl
 
 
-def _load_json(val: Any) -> Any:
-    return orjson.loads(val) if isinstance(val, (str, bytes)) else val
-
-
-def _load_scores(val: object) -> list[float]:
-    return _load_json(val) or []
-
-
-async def compute_baseline(db: DatabasePool, agent_name: str, min_samples: int = 50) -> None:
+async def compute_baseline(
+    db: DatabasePool, agent_name: str, min_samples: int = 50, tenant_id: str = DEFAULT_TENANT
+) -> None:
     try:
         rows = await db.fetch(
             """SELECT a.scores FROM attributions a
                JOIN spans s ON a.span_id=s.id JOIN traces t ON s.trace_id=t.id
-               WHERE t.agent_name=$1 ORDER BY a.computed_at DESC LIMIT $2""",
+               WHERE t.agent_name=$1 AND t.tenant_id=$3
+               ORDER BY a.computed_at DESC LIMIT $2""",
             agent_name,
             min_samples,
+            tenant_id,
         )
         # A vector with no mass has no signal to average.
-        all_scores = [s for s in (_load_scores(r["scores"]) for r in rows) if sum(s) > 0]
+        all_scores = [s for s in ((loads(r["scores"]) or []) for r in rows) if sum(s) > 0]
         if len(all_scores) < min_samples:
             log.warning("baseline: %d/%d samples for %s", len(all_scores), min_samples, agent_name)
             return
@@ -93,15 +90,17 @@ async def compute_baseline(db: DatabasePool, agent_name: str, min_samples: int =
         avg = [sum(col) / len(hists) for col in zip(*hists)]
 
         await db.execute(
-            """INSERT INTO drift_baselines (id,agent_name,attribution_distribution,sample_count)
-               VALUES ($1,$2,$3,$4)
-               ON CONFLICT (agent_name) DO UPDATE SET
+            """INSERT INTO drift_baselines
+               (id,agent_name,attribution_distribution,sample_count,tenant_id)
+               VALUES ($1,$2,$3,$4,$5)
+               ON CONFLICT (tenant_id, agent_name) DO UPDATE SET
                  attribution_distribution=EXCLUDED.attribution_distribution,
                  sample_count=EXCLUDED.sample_count, computed_at=now()""",
             uuid.uuid4(),
             agent_name,
             orjson.dumps({"distribution": avg, "length": BASELINE_BINS}).decode(),
             len(all_scores),
+            tenant_id,
         )
         log.info("baseline %s: %d samples, %d dims", agent_name, len(all_scores), BASELINE_BINS)
     except Exception as exc:
@@ -114,16 +113,20 @@ async def check_drift(
     current_scores: list[float],
     threshold: float = 0.15,
     redis: RedisClient | None = None,
+    tenant_id: str = DEFAULT_TENANT,
 ) -> tuple[bool, float | None]:
     """Returns (drifting, kl). kl is None when drift was not measured."""
     try:
         row = await db.fetchrow(
-            "SELECT attribution_distribution FROM drift_baselines WHERE agent_name=$1", agent_name
+            """SELECT attribution_distribution FROM drift_baselines
+               WHERE agent_name=$1 AND tenant_id=$2""",
+            agent_name,
+            tenant_id,
         )
         if not row:
             return False, None
 
-        dist = _load_json(row["attribution_distribution"])
+        dist = loads(row["attribution_distribution"])
         baseline = dist.get("distribution", [])
         det = DriftDetector(threshold)
         _, kl = det.is_drifting(current_scores, baseline)
@@ -134,8 +137,9 @@ async def check_drift(
         if kl is not None and drifting:
             alert_id = uuid.uuid4()
             await db.execute(
-                """INSERT INTO drift_alerts (id,agent_name,kl_divergence,threshold,details)
-                   VALUES ($1,$2,$3,$4,$5)""",
+                """INSERT INTO drift_alerts
+                   (id,agent_name,kl_divergence,threshold,details,tenant_id)
+                   VALUES ($1,$2,$3,$4,$5,$6)""",
                 alert_id,
                 agent_name,
                 kl,
@@ -143,6 +147,7 @@ async def check_drift(
                 orjson.dumps(
                     {"current_len": len(current_scores), "baseline_len": len(baseline)}
                 ).decode(),
+                tenant_id,
             )
             log.warning("drift %s: KL=%.4f > %.4f", agent_name, kl, threshold)
             if redis is not None:
@@ -150,6 +155,7 @@ async def check_drift(
                     await redis.publish(
                         "drift:alert",
                         {
+                            "tenant_id": tenant_id,
                             "agent_name": agent_name,
                             "kl_divergence": round(kl, 4),
                             "threshold": threshold,

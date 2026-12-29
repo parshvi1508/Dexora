@@ -139,6 +139,12 @@ def _retry_after(value: str | None) -> float | None:
 
 
 class RedisEmitter(Emitter):
+    """Publishes traces on a Redis channel for a consumer of your own.
+
+    The Dexora server does not store them: Redis has no API key, so it cannot tell whose trace
+    it is. Use HttpEmitter to see traces in Dexora.
+    """
+
     __slots__ = ("_url", "_ch", "_client")
 
     def __init__(self, redis_url: str, channel: str = "trace:new") -> None:

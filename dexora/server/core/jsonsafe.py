@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
+import orjson
+
 MAX_DEPTH = 100
+
+
+def loads(value: Any) -> Any:
+    """A JSONB column, which asyncpg returns as text, as Python values."""
+    return orjson.loads(value) if isinstance(value, (str, bytes)) else value
 
 
 def _clean_str(value: str) -> str:

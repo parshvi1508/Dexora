@@ -1,11 +1,13 @@
-"""API key authentication. SHA256 hashed keys, scoped access, constant-time comparison."""
+"""API key authentication. SHA256 hashed keys, scoped access, one tenant per key."""
 
 from __future__ import annotations
 
 import hashlib
-import hmac
 import logging
+import re
 import secrets
+from dataclasses import dataclass
+from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request, Security
 from fastapi.security import APIKeyHeader
@@ -13,6 +15,10 @@ from fastapi.security import APIKeyHeader
 from dexora.server.core.db import DatabasePool
 
 log = logging.getLogger(__name__)
+
+DEFAULT_TENANT = "default"
+TENANT_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+BOOTSTRAP_NAME = "bootstrap"
 
 _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
@@ -25,10 +31,27 @@ def generate_api_key() -> str:
     return f"dxr_{secrets.token_urlsafe(32)}"
 
 
-async def _resolve_key(db: DatabasePool, key_hash: str) -> dict | None:
+@dataclass(slots=True, frozen=True)
+class AuthContext:
+    """Who is calling: the key, what it may do and which tenant's data it may touch."""
+
+    scope: str
+    tenant_id: str
+    key_id: UUID
+
+    @property
+    def is_operator(self) -> bool:
+        """Admin keys of the default tenant run the server. Others only see their own data."""
+        return self.scope == "admin" and self.tenant_id == DEFAULT_TENANT
+
+
+async def authenticate(db: DatabasePool, raw_key: str) -> AuthContext | None:
+    """The context of an active key, or None. Shared by HTTP requests and the WebSocket."""
+    if not raw_key.startswith("dxr_"):
+        return None
     row = await db.fetchrow(
-        "SELECT id, scope, key_hash FROM api_keys WHERE key_hash=$1 AND revoked_at IS NULL",
-        key_hash,
+        "SELECT id, scope, tenant_id FROM api_keys WHERE key_hash=$1 AND revoked_at IS NULL",
+        hash_api_key(raw_key),
     )
     if not row:
         return None
@@ -37,38 +60,26 @@ async def _resolve_key(db: DatabasePool, key_hash: str) -> dict | None:
            WHERE id=$1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')""",
         row["id"],
     )
-    return {"id": row["id"], "scope": row["scope"], "key_hash": row["key_hash"]}
+    return AuthContext(row["scope"], row["tenant_id"], row["id"])
 
 
 async def verify_api_key(
     request: Request,
     api_key: str | None = Security(_api_key_header),
-) -> str:
-    if api_key is None:
+) -> AuthContext:
+    if not api_key:
         raise HTTPException(status_code=401, detail="missing X-API-Key header")
-
-    if api_key and not api_key.startswith("dxr_"):
-        raise HTTPException(status_code=401, detail="invalid API key format")
-
-    db: DatabasePool = request.app.state.db
-    key_hash = hash_api_key(api_key)
-
-    record = await _resolve_key(db, key_hash)
-    if record is None:
+    ctx = await authenticate(request.app.state.db, api_key)
+    if ctx is None:
         raise HTTPException(status_code=401, detail="invalid API key")
-
-    if not hmac.compare_digest(record["key_hash"], key_hash):
-        raise HTTPException(status_code=401, detail="invalid API key")
-
-    request.state.api_key_id = record["id"]
-    return record["scope"]
+    return ctx
 
 
 def require_scope(*allowed: str):
-    async def _check(scope: str = Depends(verify_api_key)) -> str:
-        if scope not in allowed:
-            raise HTTPException(status_code=403, detail=f"scope '{scope}' not permitted")
-        return scope
+    async def _check(ctx: AuthContext = Depends(verify_api_key)) -> AuthContext:
+        if ctx.scope not in allowed:
+            raise HTTPException(status_code=403, detail=f"scope '{ctx.scope}' not permitted")
+        return ctx
 
     return _check
 
@@ -78,29 +89,46 @@ async def create_api_key(
     scope: str,
     name: str,
     raw_key: str | None = None,
+    tenant_id: str = DEFAULT_TENANT,
 ) -> str:
     """Store a hashed key and return the raw key. Raw key is never persisted."""
     if scope not in ("ingest", "admin"):
         raise ValueError(f"invalid scope {scope!r}")
+    if not TENANT_ID.fullmatch(tenant_id):
+        raise ValueError("a tenant is 1-64 characters: a-z, 0-9, '-' and '_'")
     raw = raw_key or generate_api_key()
     if not raw.startswith("dxr_"):
         raise ValueError("API keys must start with 'dxr_'")
     await db.execute(
-        """INSERT INTO api_keys (key_hash, scope, name) VALUES ($1, $2, $3)
+        """INSERT INTO api_keys (key_hash, scope, name, tenant_id) VALUES ($1, $2, $3, $4)
            ON CONFLICT (key_hash) DO NOTHING""",
         hash_api_key(raw),
         scope,
         name,
+        tenant_id,
     )
     return raw
 
 
 async def ensure_bootstrap_key(db: DatabasePool, raw_key: str) -> bool:
-    """Idempotently register DEXORA_ADMIN_KEY so a fresh deploy is reachable."""
+    """Register DEXORA_ADMIN_KEY, and revoke the one it replaces when the setting changed."""
     if not raw_key:
         return False
     try:
-        await create_api_key(db, "admin", "bootstrap", raw_key)
+        await create_api_key(db, "admin", BOOTSTRAP_NAME, raw_key)
+        if not await db.fetchval(
+            "SELECT revoked_at IS NULL FROM api_keys WHERE key_hash=$1", hash_api_key(raw_key)
+        ):
+            log.error("DEXORA_ADMIN_KEY was revoked earlier; set a new key")
+            return False
+        await db.execute(
+            """UPDATE api_keys SET revoked_at=now()
+               WHERE name=$1 AND scope='admin' AND tenant_id=$2 AND key_hash<>$3
+                 AND revoked_at IS NULL""",
+            BOOTSTRAP_NAME,
+            DEFAULT_TENANT,
+            hash_api_key(raw_key),
+        )
     except ValueError as exc:
         log.error("DEXORA_ADMIN_KEY rejected: %s", exc)
         return False
@@ -113,3 +141,10 @@ async def ensure_bootstrap_key(db: DatabasePool, raw_key: str) -> bool:
 
 require_ingest = require_scope("ingest", "admin")
 require_admin = require_scope("admin")
+
+
+async def require_operator(ctx: AuthContext = Depends(verify_api_key)) -> AuthContext:
+    """For data about the whole server, which no tenant may see."""
+    if not ctx.is_operator:
+        raise HTTPException(status_code=403, detail="only the server operator may do this")
+    return ctx

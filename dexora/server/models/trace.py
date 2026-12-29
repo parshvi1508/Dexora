@@ -12,9 +12,12 @@ from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
 from dexora.server.core.jsonsafe import clean_json
 
 PG_INT_MAX = 2_147_483_647
+AGENT_NAME_PATTERN = r"^[\w\-. ]*[\w\-.][\w\-. ]*$"  # not only spaces
 
 
 def _as_utc(value: datetime) -> datetime:
+    if not 1970 <= value.year <= 9000:  # beyond this, time zone arithmetic overflows
+        raise ValueError("the year must be between 1970 and 9000")
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
@@ -52,7 +55,7 @@ class SpanCreate(BaseModel):
 
 class TraceIngest(BaseModel):
     id: UUID = Field(default_factory=uuid4)
-    agent_name: str = Field(min_length=1, max_length=128, pattern=r"^[\w\-. ]+$")
+    agent_name: str = Field(min_length=1, max_length=128, pattern=AGENT_NAME_PATTERN)
     status: TraceStatus = TraceStatus.RUNNING
     started_at: UtcDatetime
     ended_at: UtcDatetime | None = None

@@ -172,15 +172,20 @@ class DexoraClient:
         self._worker.notify()
 
     def _add_span(self, trace_id: str, span: SpanContext) -> None:
+        self._append_span(trace_id, span.parent_span_id is None, span.to_dict)
+
+    def _append_span(
+        self, trace_id: str, is_root: bool, build: Callable[[], dict[str, Any]]
+    ) -> None:
         td = self._open(trace_id)
         if td is None:
             return
         # Children end before their root, so one place is kept free for the root.
-        limit = pl.MAX_SPANS if span.parent_span_id is None else pl.MAX_SPANS - 1
+        limit = pl.MAX_SPANS if is_root else pl.MAX_SPANS - 1
         if len(td["spans"]) >= limit:
             td["metadata"]["dropped_spans"] = td["metadata"].get("dropped_spans", 0) + 1
             return
-        td["spans"].append(span.to_dict())
+        td["spans"].append(build())
 
     def log_rag(
         self,

@@ -17,7 +17,7 @@ You run it on your own machine or server. Your app sends each question, the docu
 - **It does not block bad answers.** Checks run after the trace arrives, so your user may already have seen the answer.
 - **It checks against the documents, not the truth.** A wrong document can support a wrong claim.
 - **The judge receives the text.** When it is on, questions, documents and answers go to the URL you configure. It is off by default.
-- **One team per server.** Everyone with an admin key sees every trace.
+- **Tenants, not logins.** Each API key belongs to one tenant and sees only that tenant's data. There are no user accounts, passwords or roles inside a tenant: everyone with its admin key sees all of its traces.
 
 ## Install
 
@@ -31,6 +31,7 @@ This is the SDK (Python 3.11 or later, two dependencies). It sends traces to a D
 |---|---|
 | `dexora` | SDK: `init`, `log_rag`, `trace` |
 | `dexora[langchain]` | LangChain callback handler |
+| `dexora[otel]` | OpenTelemetry span processor |
 | `dexora[server]` | The `dexora` command, which manages API keys |
 
 ## Where to run the server
@@ -169,6 +170,25 @@ chain.invoke(question, config={"callbacks": [DexoraCallbackHandler()]})
 
 The handler records the retriever's documents and the model's answer. A chain without a retriever has no documents to check against, so its check is skipped.
 
+### OpenTelemetry
+
+```bash
+pip install "dexora[otel]"
+```
+
+```python
+from opentelemetry.sdk.trace import TracerProvider
+from dexora import init
+from dexora.sdk.adapters.otel_bridge import DexoraSpanProcessor
+
+init(endpoint="http://localhost:8000", api_key="dxr_YOUR_INGEST_KEY", agent_name="myapp")
+
+provider = TracerProvider()
+provider.add_span_processor(DexoraSpanProcessor())
+```
+
+This records names, timing, errors, models and token counts. OpenTelemetry spans carry no documents, so they get no claim check. In the other direction, `GET /api/v1/traces/{id}/otlp` returns a stored trace as OTLP/JSON for any collector.
+
 ### Any Python function
 
 ```python
@@ -180,6 +200,21 @@ def answer_question(question: str) -> str: ...
 ```
 
 This records inputs, outputs, errors and timing. For a claim check, call `log_rag` with the documents and the answer.
+
+## Several teams on one server
+
+A key reads and writes the data of one tenant. A new name makes a new tenant:
+
+```bash
+dexora create-key --tenant acme --scope ingest --name acme-app
+dexora create-key --tenant acme --scope admin --name acme-team
+```
+
+With Docker, put `docker compose exec api python -m dexora.server.cli` in place of `dexora`. Without `--tenant`, a key belongs to `default`, as do all keys and traces from before this feature.
+
+- Another tenant's trace answers 404, also when the caller knows its id.
+- An admin key of `default` runs the server: only it can read server metrics and the failed-job queue. It does not see the traces of other tenants.
+- Whoever runs the server can read everything in its database. The judge, the alert webhook and `RETENTION_DAYS` are the same for all tenants.
 
 ## Configuration
 
@@ -205,6 +240,8 @@ Set these in `.env`, then run `docker compose up -d` again. [.env.example](https
 - Give apps ingest keys. Keep admin keys for people.
 - The browser keeps the admin key only until the tab closes. The live-update connection carries it in its URL (`/api/v1/ws/traces?token=`), so keep that path out of your proxy's access logs.
 - The SDK redacts common patterns such as email addresses and API keys before sending. It misses things. Do not send text you may not store.
+- Names, addresses, dates of birth and national id numbers such as Aadhaar or PAN are not redacted.
+- To replace the admin key, change `DEXORA_ADMIN_KEY` and restart. The old one stops working.
 - Traces are stored in plain text in Postgres. You can delete one in the UI, or set `RETENTION_DAYS`.
 
 ## Problems
