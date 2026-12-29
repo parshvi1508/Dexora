@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from httpx import AsyncClient
+
+from dexora.server.core.config import settings
 
 
 def _make_trace(agent: str = "concurrent_agent") -> dict:
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     return {
         "id": str(uuid4()),
         "agent_name": agent,
@@ -22,18 +23,20 @@ def _make_trace(agent: str = "concurrent_agent") -> dict:
         "total_tokens": 100,
         "total_cost_usd": 0.002,
         "model_used": "test",
-        "spans": [{
-            "id": str(uuid4()),
-            "name": "llm_call",
-            "span_type": "llm_call",
-            "started_at": now,
-            "ended_at": now,
-            "input_data": {"prompt": "test"},
-            "output_data": {"response": "test"},
-            "tokens_used": 100,
-            "model": "test",
-            "metadata": {},
-        }],
+        "spans": [
+            {
+                "id": str(uuid4()),
+                "name": "llm_call",
+                "span_type": "llm_call",
+                "started_at": now,
+                "ended_at": now,
+                "input_data": {"prompt": "test"},
+                "output_data": {"response": "test"},
+                "tokens_used": 100,
+                "model": "test",
+                "metadata": {},
+            }
+        ],
     }
 
 
@@ -59,8 +62,9 @@ class TestConcurrentIngestion:
         assert len(errors) == 0, f"Exceptions during concurrent ingest: {errors}"
 
         statuses = [r for r in results if isinstance(r, int)]
-        crash = sum(1 for s in statuses if s == 500)
-        assert crash == 0, f"{crash} requests returned 500"
+        assert statuses == [201] * 50
+        assert await app.state.db.fetchval("SELECT COUNT(*) FROM traces") == 50
+        assert await app.state.db.fetchval("SELECT COUNT(*) FROM spans") == 50
 
     @pytest.mark.asyncio
     async def test_concurrent_reads_and_writes(self, app_client: tuple) -> None:
@@ -78,8 +82,7 @@ class TestConcurrentIngestion:
 
         exceptions = [r for r in results if isinstance(r, Exception)]
         assert len(exceptions) == 0
-        crashes = sum(1 for r in results if isinstance(r, int) and r == 500)
-        assert crashes == 0
+        assert results == [201] * 20 + [200] * 20
 
 
 class TestRateLimitUnderLoad:
@@ -91,9 +94,9 @@ class TestRateLimitUnderLoad:
         await client.get("/api/v1/health")
 
         statuses = []
-        for _ in range(150):
+        for _ in range(settings.rate_limit_per_minute + 10):
             resp = await client.get("/api/v1/router/classify?text=test")
             statuses.append(resp.status_code)
 
-        assert 429 in statuses, "Rate limiter never triggered at 150 requests"
+        assert 429 in statuses, "Rate limiter never triggered above the limit"
         assert all(s in (200, 429) for s in statuses), f"Unexpected status: {set(statuses)}"

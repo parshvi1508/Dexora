@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from httpx import AsyncClient
 
 from dexora.server.core.config import Settings
 from dexora.server.core.redis import RedisClient, RedisUnavailable
@@ -35,7 +34,7 @@ class TestRedisKillGracefulDegradation:
 
         app.state.redis._client = None
 
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         payload = {
             "id": str(uuid4()),
             "agent_name": "redis_chaos_agent",
@@ -44,7 +43,7 @@ class TestRedisKillGracefulDegradation:
             "spans": [],
         }
         resp = await client.post("/api/v1/traces/ingest", json=payload)
-        assert resp.status_code in (201, 503)
+        assert resp.status_code == 201
 
 
 class TestRedisClientEdgeCases:

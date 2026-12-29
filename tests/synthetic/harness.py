@@ -21,9 +21,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from dexora.server.engines.xai import PerturbationEngine
-from tests.synthetic.agents.contrarian import Chunk as CChunk, ContrarianAgent
+from tests.synthetic.agents.contrarian import Chunk as CChunk
+from tests.synthetic.agents.contrarian import ContrarianAgent
 from tests.synthetic.agents.document_selector import Document, DocumentSelectorAgent
-from tests.synthetic.agents.majority_voter import Chunk as VChunk, MajorityVoterAgent
+from tests.synthetic.agents.majority_voter import Chunk as VChunk
+from tests.synthetic.agents.majority_voter import MajorityVoterAgent
 from tests.synthetic.agents.random_agent import Option, RandomAgent
 from tests.synthetic.agents.recency_bias import DatedDocument, RecencyBiasAgent
 
@@ -57,7 +59,12 @@ async def eval_keyword_selector(engine: PerturbationEngine, runs: int, rng: rand
             if top_idx == expected_idx:
                 correct += 1
 
-    return {"agent": "keyword_selector", "correct": correct, "total": total, "accuracy": correct / max(total, 1)}
+    return {
+        "agent": "keyword_selector",
+        "correct": correct,
+        "total": total,
+        "accuracy": correct / max(total, 1),
+    }
 
 
 async def eval_majority_voter(engine: PerturbationEngine, runs: int, rng: random.Random) -> dict:
@@ -71,7 +78,10 @@ async def eval_majority_voter(engine: PerturbationEngine, runs: int, rng: random
         chunks = [
             VChunk(text=f"evidence supporting {majority} from source A", answer=majority),
             VChunk(text=f"evidence supporting {majority} from source B", answer=majority),
-            VChunk(text=f"evidence supporting {rng.choice([a for a in answers if a != majority])}", answer=rng.choice([a for a in answers if a != majority])),
+            VChunk(
+                text=f"evidence supporting {rng.choice([a for a in answers if a != majority])}",
+                answer=rng.choice([a for a in answers if a != majority]),
+            ),
         ]
         answer = agent.vote(chunks)
         if not answer:
@@ -87,7 +97,12 @@ async def eval_majority_voter(engine: PerturbationEngine, runs: int, rng: random
             if causal_total > 0.5:
                 correct += 1
 
-    return {"agent": "majority_voter", "correct": correct, "total": total, "accuracy": correct / max(total, 1)}
+    return {
+        "agent": "majority_voter",
+        "correct": correct,
+        "total": total,
+        "accuracy": correct / max(total, 1),
+    }
 
 
 async def eval_recency_bias(engine: PerturbationEngine, runs: int, rng: random.Random) -> dict:
@@ -98,7 +113,11 @@ async def eval_recency_bias(engine: PerturbationEngine, runs: int, rng: random.R
     for _ in range(runs):
         base = datetime(2024, 1, 1)
         docs = [
-            DatedDocument(text=f"report from {(base + timedelta(days=rng.randint(0, 365))).strftime('%Y-%m-%d')} about topic {rng.randint(1, 50)}", date=base + timedelta(days=rng.randint(0, 365)), source=f"src_{i}")
+            DatedDocument(
+                text=f"report from {(base + timedelta(days=rng.randint(0, 365))).strftime('%Y-%m-%d')} about topic {rng.randint(1, 50)}",
+                date=base + timedelta(days=rng.randint(0, 365)),
+                source=f"src_{i}",
+            )
             for i in range(3)
         ]
         selected = agent.select(docs)
@@ -115,7 +134,12 @@ async def eval_recency_bias(engine: PerturbationEngine, runs: int, rng: random.R
             if top_idx == expected_idx:
                 correct += 1
 
-    return {"agent": "recency_bias", "correct": correct, "total": total, "accuracy": correct / max(total, 1)}
+    return {
+        "agent": "recency_bias",
+        "correct": correct,
+        "total": total,
+        "accuracy": correct / max(total, 1),
+    }
 
 
 async def eval_contrarian(engine: PerturbationEngine, runs: int, rng: random.Random) -> dict:
@@ -131,9 +155,13 @@ async def eval_contrarian(engine: PerturbationEngine, runs: int, rng: random.Ran
         chunks = []
         for i in range(3):
             if i == minority_idx:
-                chunks.append(CChunk(text=f"dissenting: {minority_ans} evidence", answer=minority_ans))
+                chunks.append(
+                    CChunk(text=f"dissenting: {minority_ans} evidence", answer=minority_ans)
+                )
             else:
-                chunks.append(CChunk(text=f"mainstream: {majority_ans} evidence", answer=majority_ans))
+                chunks.append(
+                    CChunk(text=f"mainstream: {majority_ans} evidence", answer=majority_ans)
+                )
 
         decision = agent.decide(chunks)
         if not decision:
@@ -149,7 +177,12 @@ async def eval_contrarian(engine: PerturbationEngine, runs: int, rng: random.Ran
             if top_idx in causal:
                 correct += 1
 
-    return {"agent": "contrarian", "correct": correct, "total": total, "accuracy": correct / max(total, 1)}
+    return {
+        "agent": "contrarian",
+        "correct": correct,
+        "total": total,
+        "accuracy": correct / max(total, 1),
+    }
 
 
 async def eval_random_agent(engine: PerturbationEngine, runs: int, rng: random.Random) -> dict:
@@ -170,7 +203,12 @@ async def eval_random_agent(engine: PerturbationEngine, runs: int, rng: random.R
         if result.scores and max(result.scores) < 0.3:
             diffuse += 1
 
-    return {"agent": "random_agent", "diffuse_count": diffuse, "total": total, "diffuse_ratio": diffuse / max(total, 1)}
+    return {
+        "agent": "random_agent",
+        "diffuse_count": diffuse,
+        "total": total,
+        "diffuse_ratio": diffuse / max(total, 1),
+    }
 
 
 AGENT_MAP = {
@@ -211,7 +249,7 @@ def main() -> None:
     else:
         agents = [a.strip() for a in args.agents.split(",")]
 
-    print(f"Dexora Synthetic Evaluation Harness")
+    print("Dexora Synthetic Evaluation Harness")
     print(f"  Agents: {agents}")
     print(f"  Runs per agent: {args.runs}")
     print(f"  Seed: {args.seed}")
@@ -235,6 +273,7 @@ def main() -> None:
     print(f"Total time: {total_time:.1f}s")
 
     from tests.synthetic.report import generate_report
+
     report = generate_report(output)
     report_file = Path(__file__).parent / "report.md"
     report_file.write_text(report)

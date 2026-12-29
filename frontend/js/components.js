@@ -1,3 +1,5 @@
+import { h } from './dom.js';
+
 // ── Toast Notification System ──
 
 const TOAST_DURATION = 4000;
@@ -15,24 +17,23 @@ function ensureContainer() {
   return toastContainer;
 }
 
+const TOAST_ICONS = { info: '◈', success: '✓', warning: '⚠', error: '✕' };
+
 export function toast(message, type = 'info') {
   const container = ensureContainer();
-  const icons = { info: '◈', success: '✓', warning: '⚠', error: '✕' };
+  const kind = Object.hasOwn(TOAST_ICONS, type) ? type : 'info';
 
   while (container.children.length >= TOAST_MAX) {
     container.removeChild(container.firstChild);
   }
 
-  const el = document.createElement('div');
-  el.className = `toast toast-${type}`;
-  el.setAttribute('role', 'alert');
-  el.innerHTML = `
-    <span class="toast-icon">${icons[type] || icons.info}</span>
-    <span class="toast-msg">${message}</span>
-    <button class="toast-close" aria-label="Dismiss">×</button>
-  `;
+  const close = h('button', { class: 'toast-close', type: 'button', 'aria-label': 'Dismiss' }, '×');
+  const el = h('div', { class: `toast toast-${kind}`, role: kind === 'error' ? 'alert' : 'status' },
+    h('span', { class: 'toast-icon', 'aria-hidden': 'true' }, TOAST_ICONS[kind]),
+    h('span', { class: 'toast-msg' }, message),
+    close);
 
-  el.querySelector('.toast-close').addEventListener('click', () => dismiss(el));
+  close.addEventListener('click', () => dismiss(el));
   container.appendChild(el);
   requestAnimationFrame(() => el.classList.add('toast-visible'));
 
@@ -55,7 +56,6 @@ function dismiss(el) {
 let particleCanvas = null;
 let particleCtx = null;
 let particles = [];
-let animFrame = null;
 const PARTICLE_COUNT = 35;
 
 class Particle {
@@ -94,7 +94,7 @@ class Particle {
 
 export function initParticles() {
   particleCanvas = document.getElementById('particle-canvas');
-  if (!particleCanvas) return;
+  if (!particleCanvas || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
   particleCtx = particleCanvas.getContext('2d');
   resizeCanvas();
@@ -122,45 +122,27 @@ function animate() {
     p.draw(particleCtx);
   }
 
-  animFrame = requestAnimationFrame(animate);
+  requestAnimationFrame(animate);
 }
 
-export function destroyParticles() {
-  if (animFrame) cancelAnimationFrame(animFrame);
-  particles = [];
-  window.removeEventListener('resize', resizeCanvas);
-}
+// ── Confirmation dialog ──
 
-// ── Theme Image Preloader ──
-
-const THEME_IMAGES = [
-  '../assets/AETHERIA1.png',
-  '../assets/AETHERIA2.png',
-  '../assets/AETHERIA3.png',
-  '../assets/AETHERIA4.png',
-  '../assets/AETHERIA5.png',
-  '../assets/AETHERIA6.png',
-  '../assets/AETHERIA7.png',
-  '../assets/AETHERIA8.png',
-];
-
-let preloaded = false;
-
-export function preloadImages() {
-  if (preloaded) return;
-  preloaded = true;
-  for (const src of THEME_IMAGES) {
-    const img = new Image();
-    img.src = src;
-  }
-}
-
-export function getRandomAetheria() {
-  const idx = Math.floor(Math.random() * 8) + 1;
-  return `../assets/AETHERIA${idx}.png`;
-}
-
-export function getRandomEmptyScene() {
-  const idx = Math.floor(Math.random() * 8) + 1;
-  return `../assets/AETHERIA${idx}.png`;
+/** Resolves true only when the user presses the confirm button. Esc and Cancel resolve false. */
+export function confirmDialog({ title, body, confirmLabel }) {
+  return new Promise((resolve) => {
+    const cancel = h('button', { class: 'btn btn-secondary', type: 'button', autofocus: true }, 'Cancel');
+    const confirm = h('button', { class: 'btn btn-danger', type: 'button' }, confirmLabel);
+    const dialog = h('dialog', { class: 'dialog', 'aria-labelledby': 'dialog-title' },
+      h('h2', { id: 'dialog-title' }, title),
+      h('p', {}, body),
+      h('div', { class: 'dialog-actions' }, cancel, confirm));
+    cancel.addEventListener('click', () => dialog.close());
+    confirm.addEventListener('click', () => dialog.close('confirm'));
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      resolve(dialog.returnValue === 'confirm');
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
 }

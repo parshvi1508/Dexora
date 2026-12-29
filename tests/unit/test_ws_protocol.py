@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import asyncio
-from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock, patch
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -92,7 +91,7 @@ class TestBroadcastEnvelope:
         envelope = {
             "event": "trace:new",
             "data": {"trace_id": "test-123"},
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
         }
         await mgr.broadcast(envelope)
         sent = ws.send_json.call_args[0][0]
@@ -106,7 +105,7 @@ class TestBroadcastEnvelope:
             envelope = {
                 "event": event,
                 "data": {},
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
             assert envelope["event"] == event
 
@@ -126,7 +125,11 @@ class TestDriftPublish:
         mock_redis.publish.return_value = 1
 
         drifting, kl = await check_drift(
-            mock_db, "test_agent", [0.9, 0.05, 0.05], threshold=0.01, redis=mock_redis,
+            mock_db,
+            "test_agent",
+            [0.9, 0.05, 0.05],
+            threshold=0.01,
+            redis=mock_redis,
         )
         assert drifting is True
         mock_redis.publish.assert_called_once()
@@ -150,7 +153,11 @@ class TestDriftPublish:
         mock_redis = AsyncMock()
 
         drifting, kl = await check_drift(
-            mock_db, "test_agent", [0.33, 0.33, 0.34], threshold=1.0, redis=mock_redis,
+            mock_db,
+            "test_agent",
+            [0.33, 0.33, 0.34],
+            threshold=1.0,
+            redis=mock_redis,
         )
         assert drifting is False
         mock_redis.publish.assert_not_called()
@@ -166,6 +173,9 @@ class TestDriftPublish:
         mock_db.execute.return_value = None
 
         drifting, kl = await check_drift(
-            mock_db, "test_agent", [0.9, 0.05, 0.05], threshold=0.01,
+            mock_db,
+            "test_agent",
+            [0.9, 0.05, 0.05],
+            threshold=0.01,
         )
         assert drifting is True

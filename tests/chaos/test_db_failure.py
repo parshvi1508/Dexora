@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import UTC
+
 import pytest
-from httpx import AsyncClient
 
 from dexora.server.core.config import Settings
 from dexora.server.core.db import DatabasePool, DatabaseUnavailable
@@ -28,13 +29,13 @@ class TestDBKillRecovery:
     @pytest.mark.asyncio
     async def test_trace_ingest_503_when_db_down(self, app_client: tuple) -> None:
         client, app = app_client
-        from datetime import datetime, timezone
+        from datetime import datetime
         from uuid import uuid4
 
         await client.get("/api/v1/health")
         app.state.db._pool = None
 
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         payload = {
             "id": str(uuid4()),
             "agent_name": "chaos_agent",
@@ -50,7 +51,6 @@ class TestDBKillRecovery:
         client, app = app_client
         await client.get("/api/v1/health")
         app.state.db._pool = None
-        await app.state.redis.client.flushdb()
         resp = await client.get("/api/v1/traces?limit=10")
         assert resp.status_code == 503
 
@@ -58,6 +58,7 @@ class TestDBKillRecovery:
     async def test_attribution_503_when_db_down(self, app_client: tuple) -> None:
         client, app = app_client
         from uuid import uuid4
+
         await client.get("/api/v1/health")
         app.state.db._pool = None
         resp = await client.get(f"/api/v1/spans/{uuid4()}/attribution")

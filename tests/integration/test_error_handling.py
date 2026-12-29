@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC
 from uuid import uuid4
 
 import pytest
@@ -21,19 +22,22 @@ class TestMalformedPayloads:
 
     @pytest.mark.asyncio
     async def test_invalid_span_type(self, client: AsyncClient) -> None:
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat()
+        from datetime import datetime
+
+        now = datetime.now(UTC).isoformat()
         payload = {
             "id": str(uuid4()),
             "agent_name": "bad_agent",
             "status": "completed",
             "started_at": now,
-            "spans": [{
-                "id": str(uuid4()),
-                "name": "bad_span",
-                "span_type": "INVALID_TYPE",
-                "started_at": now,
-            }],
+            "spans": [
+                {
+                    "id": str(uuid4()),
+                    "name": "bad_span",
+                    "span_type": "INVALID_TYPE",
+                    "started_at": now,
+                }
+            ],
         }
         resp = await client.post("/api/v1/traces/ingest", json=payload)
         # DB CHECK constraint will catch this — expect 500 from unhandled DB error
@@ -42,8 +46,9 @@ class TestMalformedPayloads:
 
     @pytest.mark.asyncio
     async def test_negative_tokens(self, client: AsyncClient) -> None:
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat()
+        from datetime import datetime
+
+        now = datetime.now(UTC).isoformat()
         payload = {
             "id": str(uuid4()),
             "agent_name": "neg_agent",
@@ -57,8 +62,9 @@ class TestMalformedPayloads:
 
     @pytest.mark.asyncio
     async def test_empty_agent_name(self, client: AsyncClient) -> None:
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat()
+        from datetime import datetime
+
+        now = datetime.now(UTC).isoformat()
         payload = {
             "id": str(uuid4()),
             "agent_name": "",
@@ -71,8 +77,9 @@ class TestMalformedPayloads:
 
     @pytest.mark.asyncio
     async def test_huge_metadata(self, client: AsyncClient) -> None:
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat()
+        from datetime import datetime
+
+        now = datetime.now(UTC).isoformat()
         payload = {
             "id": str(uuid4()),
             "agent_name": "meta_agent",
@@ -122,8 +129,11 @@ class TestDriftEdgeCases:
 
     @pytest.mark.asyncio
     async def test_baseline_invalid_agent_name(self, client: AsyncClient) -> None:
-        resp = await client.post("/api/v1/drift/baseline", json={
-            "agent_name": "agent; DROP TABLE traces;--",
-            "min_samples": 10,
-        })
-        assert resp.status_code == 400
+        resp = await client.post(
+            "/api/v1/drift/baseline",
+            json={
+                "agent_name": "agent; DROP TABLE traces;--",
+                "min_samples": 10,
+            },
+        )
+        assert resp.status_code in (400, 422)

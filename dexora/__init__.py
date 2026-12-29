@@ -1,0 +1,7 @@
+"""Dexora: shows which claims in a RAG answer the retrieved documents do not support."""
+
+from dexora.sdk import DexoraClient, get_client, init, log_rag, trace
+
+__version__ = "0.1.0"
+
+__all__ = ["DexoraClient", "__version__", "get_client", "init", "log_rag", "trace"]

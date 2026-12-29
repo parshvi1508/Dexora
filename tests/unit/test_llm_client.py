@@ -8,7 +8,6 @@ import httpx
 import pytest
 
 from dexora.server.engines.llm_client import (
-    BaseLLMClient,
     FallbackClient,
     GroqClient,
     create_client,
@@ -54,18 +53,17 @@ class TestGroqClientRetry:
             content=b'{"choices":[{"message":{"content":"ok"}}]}',
         )
         client._client = AsyncMock()
-        client._client.post = AsyncMock(
-            side_effect=[httpx.TimeoutException("timeout"), resp_ok]
-        )
+        client._client.post = AsyncMock(side_effect=[httpx.TimeoutException("timeout"), resp_ok])
 
         with patch("dexora.server.engines.llm_client.asyncio.sleep", new_callable=AsyncMock):
             result = await client.generate("test")
         assert result == "ok"
 
     @pytest.mark.asyncio
-    async def test_non_retryable_raises(self) -> None:
+    @pytest.mark.parametrize("status", [400, 401, 403, 404, 413, 422])
+    async def test_non_retryable_raises(self, status) -> None:
         client = GroqClient()
-        resp_401 = httpx.Response(401, request=httpx.Request("POST", "http://test"))
+        resp_401 = httpx.Response(status, request=httpx.Request("POST", "http://test"))
         client._client = AsyncMock()
         client._client.post = AsyncMock(return_value=resp_401)
 
@@ -84,6 +82,17 @@ class TestGroqClientRetry:
             with pytest.raises(RuntimeError, match="retries exhausted"):
                 await client.generate("test")
         assert client._client.post.call_count == 3
+
+    async def test_connection_error_is_retried(self) -> None:
+        client = GroqClient()
+        client._client = AsyncMock()
+        client._client.post = AsyncMock(side_effect=httpx.ConnectError("down"))
+        sleep = "dexora.server.engines.llm_client.asyncio.sleep"
+        with patch(sleep, new_callable=AsyncMock) as slept:
+            with pytest.raises(httpx.ConnectError):
+                await client.generate("test")
+        assert client._client.post.call_count == 3
+        assert slept.call_count == 2  # no pointless wait after the last attempt
 
 
 class TestCreateClient:

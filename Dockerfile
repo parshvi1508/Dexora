@@ -6,9 +6,9 @@ WORKDIR /build
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md LICENSE ./
 COPY dexora/ ./dexora/
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir ".[server]"
 
 # Stage 2: Runtime — copy venv + app, non-root user
 FROM python:3.11-slim AS runtime
@@ -29,9 +29,12 @@ COPY assets/ ./assets/
 RUN chown -R dexora:dexora /app
 USER dexora
 
-EXPOSE 8000
+# HF Spaces routes to 7860; other hosts can override PORT.
+ENV PORT=7860
+EXPOSE 7860
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')" || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://localhost:{os.environ.get(\"PORT\", \"7860\")}/api/v1/live')" || exit 1
 
-CMD ["uvicorn", "dexora.server.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+# Apply pending migrations, then hand PID 1 to uvicorn so it receives SIGTERM.
+CMD ["sh", "-c", "python migrations/migrate.py && exec uvicorn dexora.server.main:create_app --factory --host 0.0.0.0 --port ${PORT}"]

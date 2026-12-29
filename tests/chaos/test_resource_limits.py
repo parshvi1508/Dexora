@@ -84,6 +84,8 @@ class TestRateLimiterMemory:
 
     def test_prune_removes_old_entries(self) -> None:
         import time
+        from collections import deque
+
         from dexora.server.core.ratelimit import RateLimiter
 
         rl = RateLimiter(requests_per_minute=10)
@@ -91,19 +93,21 @@ class TestRateLimiterMemory:
         now = time.monotonic()
 
         # Add old entries (>60s ago)
-        rl._hits[key] = [now - 120, now - 100, now - 80]
+        rl._hits[key] = deque([now - 120, now - 100, now - 80])
         rl._prune(key, now)
-        assert len(rl._hits[key]) == 0
+        assert key not in rl._hits
 
     def test_prune_keeps_recent(self) -> None:
         import time
+        from collections import deque
+
         from dexora.server.core.ratelimit import RateLimiter
 
         rl = RateLimiter(requests_per_minute=10)
         key = "test_client"
         now = time.monotonic()
 
-        rl._hits[key] = [now - 30, now - 10, now - 1]
+        rl._hits[key] = deque([now - 30, now - 10, now - 1])
         rl._prune(key, now)
         assert len(rl._hits[key]) == 3
 
@@ -113,7 +117,7 @@ class TestMetricsMemoryBound:
 
     @pytest.mark.asyncio
     async def test_metrics_bounded(self) -> None:
-        from dexora.server.main import request_metrics, MAX_METRIC_SAMPLES
+        from dexora.server.main import MAX_METRIC_SAMPLES, request_metrics
 
         path = "/test/bounded"
         request_metrics[path] = list(range(MAX_METRIC_SAMPLES + 500))

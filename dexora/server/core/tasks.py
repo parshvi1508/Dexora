@@ -6,7 +6,8 @@ import asyncio
 import functools
 import logging
 import uuid
-from typing import Any, Callable, Coroutine
+from collections.abc import Callable, Coroutine
+from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -23,7 +24,13 @@ class TaskRunner:
 
     def submit(self, name: str, coro: Coroutine) -> str:
         tid = uuid.uuid4().hex[:12]
-        rec = {"id": tid, "name": name, "status": "running", "error": None, "handle": None}
+        rec: dict[str, Any] = {
+            "id": tid,
+            "name": name,
+            "status": "running",
+            "error": None,
+            "handle": None,
+        }
 
         async def _run() -> None:
             try:
@@ -53,11 +60,15 @@ class TaskRunner:
         return False
 
     async def shutdown(self, timeout: float = 10.0) -> None:
-        running = [t["handle"] for t in self._tasks.values() if t["handle"] and not t["handle"].done()]
+        running = [
+            t["handle"] for t in self._tasks.values() if t["handle"] and not t["handle"].done()
+        ]
         if not running:
             log.debug("task runner shutdown: no running tasks")
             return
-        log.info("task runner shutdown: waiting for %d tasks (timeout=%.1fs)", len(running), timeout)
+        log.info(
+            "task runner shutdown: waiting for %d tasks (timeout=%.1fs)", len(running), timeout
+        )
         _, pending = await asyncio.wait(running, timeout=timeout)
         if pending:
             log.warning("task runner shutdown: force-cancelling %d timed-out tasks", len(pending))
@@ -76,7 +87,9 @@ def retry(max_retries: int = 3, backoff: float = 1.0, on: tuple = (Exception,)) 
                 except on as exc:
                     last = exc
                     if attempt < max_retries:
-                        await asyncio.sleep(backoff * (2 ** attempt))
+                        await asyncio.sleep(backoff * (2**attempt))
             raise last  # type: ignore[misc]
+
         return wrap
+
     return dec

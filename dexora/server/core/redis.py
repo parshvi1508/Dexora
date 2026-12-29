@@ -26,6 +26,11 @@ class RedisClient:
         self._client: aioredis.Redis | None = None
 
     @property
+    def enabled(self) -> bool:
+        """False when REDIS_URL is empty: running without Redis is then the intended setup."""
+        return bool(self._settings.redis_url)
+
+    @property
     def available(self) -> bool:
         return self._client is not None
 
@@ -36,18 +41,26 @@ class RedisClient:
         return self._client
 
     async def connect(self, retries: int = 3, backoff: float = 1.0) -> bool:
+        if not self.enabled:
+            return False
         for attempt in range(retries + 1):
+            client = aioredis.from_url(self._settings.redis_url, decode_responses=True)
             try:
-                self._client = aioredis.from_url(self._settings.redis_url, decode_responses=True)
-                await self._client.ping()
+                await client.ping()
+                self._client = client  # only now: `available` must mean it answered
                 log.info("redis connected")
                 return True
             except Exception as exc:
-                self._client = None
+                await client.aclose()
                 if attempt < retries:
-                    wait = backoff * (2 ** attempt)
-                    log.warning("redis connect attempt %d/%d failed: %s (retry in %.1fs)",
-                                attempt + 1, retries + 1, exc, wait)
+                    wait = backoff * (2**attempt)
+                    log.warning(
+                        "redis connect attempt %d/%d failed: %s (retry in %.1fs)",
+                        attempt + 1,
+                        retries + 1,
+                        exc,
+                        wait,
+                    )
                     await asyncio.sleep(wait)
                 else:
                     log.error("redis connect failed after %d attempts: %s", retries + 1, exc)
@@ -116,7 +129,7 @@ class RedisClient:
             return None
         try:
             raw = await self.client.lpop(queue)
-            return orjson.loads(raw) if raw else None
+            return orjson.loads(raw) if isinstance(raw, (str, bytes)) else None
         except Exception:
             log.debug("redis pop_dlq failed for queue %s", queue)
             return None

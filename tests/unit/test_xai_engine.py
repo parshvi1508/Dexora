@@ -1,12 +1,17 @@
 """Tests for XAI attribution engine: core + edge cases per SPEC 06."""
 
+import uuid
+from unittest.mock import AsyncMock
+
+import orjson
 import pytest
 
+from dexora.server.engines import xai
 from dexora.server.engines.xai import (
     AttributionOutput,
-    MemoryInfluence,
     PerturbationEngine,
     Segment,
+    compute_attribution,
     compute_memory_influence,
 )
 
@@ -18,7 +23,7 @@ class TestPerturbationEngine:
         result = await engine.compute("", "output")
         assert result.segments == []
         assert result.scores == []
-        assert result.confidence == 0.0
+        assert result.confidence is None
 
     @pytest.mark.asyncio
     async def test_single_word(self) -> None:
@@ -55,10 +60,10 @@ class TestPerturbationEngine:
         assert result.method == "perturbation"
 
     @pytest.mark.asyncio
-    async def test_confidence_range(self) -> None:
+    async def test_confidence_is_not_claimed(self) -> None:
         engine = PerturbationEngine()
         result = await engine.compute("hello world foo bar", "output text")
-        assert 0.0 <= result.confidence <= 1.0
+        assert result.confidence is None
 
 
 class TestEdgeCases:
@@ -75,7 +80,7 @@ class TestEdgeCases:
         result = await engine.compute("", "output")
         assert result.segments == []
         assert result.scores == []
-        assert result.confidence == 0.0
+        assert result.confidence is None
 
     @pytest.mark.asyncio
     async def test_identical_segments_deduplication(self) -> None:
@@ -242,3 +247,77 @@ class TestMemoryInfluence:
         attr = AttributionOutput(segs, [0.4, 0.6], 0.7, "perturbation")
         mi = compute_memory_influence(attr, retrieved_labels={"rag_document"})
         assert mi.score > 1.0
+
+
+class FakeLLM:
+    """Answers with the output unchanged unless told to fail."""
+
+    available = True
+
+    def __init__(self, fail_calls=()) -> None:
+        self.calls, self.fail_calls = [], fail_calls
+
+    async def generate(self, prompt: str) -> str:
+        self.calls.append(prompt)
+        if len(self.calls) in self.fail_calls:
+            raise RuntimeError("boom")
+        return "different" if "[MASKED] tail" in prompt else "same output"
+
+
+class TestLLMQuality:
+    TEXT = " ".join(f"w{i}" for i in range(80)) + " tail"
+
+    async def test_call_cap_and_coverage(self, monkeypatch) -> None:
+        llm = FakeLLM()
+        monkeypatch.setattr(xai, "_llm", llm)
+        result = await PerturbationEngine().compute(self.TEXT, "same output")
+        assert len(llm.calls) == len(result.segments) == xai.MAX_SEGMENTS
+        assert " ".join(s.text for s in result.segments) == self.TEXT
+        assert all(self.TEXT[s.start : s.end] == s.text for s in result.segments)
+        assert "llm_failed" not in result.flags
+
+    async def test_averaged_shares_the_cap(self, monkeypatch) -> None:
+        llm = FakeLLM()
+        monkeypatch.setattr(xai, "_llm", llm)
+        await PerturbationEngine().compute_averaged(self.TEXT, "same output", runs=3)
+        assert len(llm.calls) == xai.MAX_SEGMENTS
+
+    async def test_all_calls_failed(self, monkeypatch) -> None:
+        monkeypatch.setattr(xai, "_llm", FakeLLM(fail_calls=range(100)))
+        result = await PerturbationEngine().compute(self.TEXT, "same output")
+        assert "llm_failed" in result.flags
+        assert result.confidence is None
+
+    async def test_partial_failure(self, monkeypatch) -> None:
+        monkeypatch.setattr(xai, "_llm", FakeLLM(fail_calls=(1, 3)))
+        result = await PerturbationEngine().compute(self.TEXT, "same output")
+        assert "llm_partial_failure" in result.flags
+        assert "llm_failed" not in result.flags
+        assert result.scores[0] == 0.0  # not filled in with a text-diff score
+
+    async def test_no_key_is_flagged(self) -> None:
+        result = await PerturbationEngine().compute_segmented([{"text": "a b"}], "out")
+        assert ("fallback_no_llm_key" in result.flags) is not xai._llm.available
+
+
+class TestComputeAttribution:
+    async def test_errors_reach_the_caller(self) -> None:
+        db = AsyncMock()
+        db.fetchrow.side_effect = RuntimeError("db down")
+        with pytest.raises(RuntimeError, match="db down"):
+            await compute_attribution(db, uuid.uuid4())
+
+    async def test_missing_span(self) -> None:
+        db = AsyncMock()
+        db.fetchrow.return_value = None
+        assert await compute_attribution(db, uuid.uuid4()) is None
+
+    async def test_quality_is_stored(self, monkeypatch) -> None:
+        monkeypatch.setattr(xai, "_llm", FakeLLM(fail_calls=range(100)))
+        db = AsyncMock()
+        db.fetchrow.return_value = {"input_data": '{"q": "a b c"}', "output_data": '"out"'}
+        result = await compute_attribution(db, uuid.uuid4())
+        assert "llm_failed" in result["flags"]
+        args = db.execute.call_args.args
+        assert "llm_failed" in orjson.loads(args[4])[0]["flags"]
+        assert args[6] is None
