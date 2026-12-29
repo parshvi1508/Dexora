@@ -1,0 +1,44 @@
+# Detector evaluation
+
+**No result has been measured yet.** Until a full run on RAGTruth is recorded here, do not quote an accuracy for Dexora.
+
+## Gate
+
+AUROC of at least 0.75 on the RAGTruth QA test split, from a run with `"complete": true`.
+
+## Smoke set
+
+`smoke.jsonl` holds 12 hand-written cases: supported, contradicted, invented detail, wrong number, refusal, prompt injection, multiple documents. It shows that the judge works at all. It is not a benchmark, and its scores say nothing about accuracy.
+
+```bash
+python -m evals.run_eval --data evals/smoke.jsonl --out smoke_results.json
+```
+
+The run sends every question, document and answer to `JUDGE_API_URL`, using the `JUDGE_*` settings from the environment. It does not need `JUDGE_ENABLED`.
+
+## RAGTruth
+
+1. Download `response.jsonl` and `source_info.jsonl` from the `dataset` folder of [ParticleMedia/RAGTruth](https://github.com/ParticleMedia/RAGTruth).
+2. Convert them. The defaults are the QA task and the test split.
+
+   ```bash
+   python -m evals.ragtruth --responses response.jsonl --sources source_info.jsonl --out ragtruth_qa.jsonl
+   ```
+3. Try a random sample, then run everything.
+
+   ```bash
+   python -m evals.run_eval --data ragtruth_qa.jsonl --limit 50 --out sample.json
+   python -m evals.run_eval --data ragtruth_qa.jsonl --concurrency 2 --out ragtruth_results.json
+   ```
+
+Each finished item is saved to `<out>.items.jsonl`. Run the same command again to continue after a stop or to retry failed items. Saved items are ignored when the judge model, URL or detector code changes. The run waits when the server sends a rate limit, and stops if the wait is longer than five minutes.
+
+## Reading the results
+
+- **Risk score:** `1 - (supported + 0.5 * unverified) / total claims`. An answer without claims has risk 0.
+- **AUROC:** the chance that a hallucinated answer gets a higher risk than a clean one. 0.5 is guessing.
+- **`at_threshold`:** precision, recall, F1 and false positive rate when every answer with a risk above `--threshold` is flagged. The default 0 flags any answer that is not fully supported. If you tune the threshold, tune it on the train split.
+- **`*_ci95`:** bootstrap 95% interval. Answers to the same question are resampled together.
+- **`counts` and `failures`:** items the judge failed on are listed here and left out of every metric. They are never scored as a guess.
+
+RAGTruth labels an answer as hallucinated when annotators marked at least one span. This includes spans that are true but missing from the context, because Dexora checks support by the documents and not truth.

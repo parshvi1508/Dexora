@@ -5,17 +5,24 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from langchain_core.language_models import FakeListLLM
+from langgraph.graph import END, START, StateGraph
+from typing_extensions import TypedDict
 
+from dexora.sdk.adapters.langchain import DexoraCallbackHandler
 from dexora.sdk.adapters.langgraph import DexoraGraphTracer
 from dexora.sdk.core import DexoraClient, _current_span
 from dexora.sdk.emitter import HttpEmitter
+from tests.unit.test_sdk.helpers import by_type, fake_client, roots
 
 
 def _make_client() -> DexoraClient:
     emitter = AsyncMock(spec=HttpEmitter)
     emitter.emit_batch.return_value = 1
     emitter.close.return_value = None
-    return DexoraClient(emitter=emitter, agent_name="graph_test", flush_threshold=100, scrub_pii=False)
+    return DexoraClient(
+        emitter=emitter, agent_name="graph_test", flush_threshold=100, scrub_pii=False
+    )
 
 
 class TestGraphTracerRun:
@@ -108,3 +115,51 @@ class TestTraceNode:
         mock_graph.ainvoke = fake_invoke
         await tracer.run(mock_graph, {})
         await client.close()
+
+
+class TestRealGraph:
+    async def test_nodes_and_langchain_handler_share_one_trace(self) -> None:
+        client, emitter = fake_client()
+        tracer = DexoraGraphTracer(agent_name="graph", client=client)
+
+        class State(TypedDict, total=False):
+            question: str
+            docs: list[str]
+            answer: str
+
+        @tracer.trace_node("search", node_type="retrieval")
+        def search(state: State) -> State:
+            return {"docs": ["d1"]}
+
+        @tracer.trace_node("write")
+        async def write(state: State) -> State:
+            reply = await FakeListLLM(responses=["A"]).ainvoke("p")
+            return {"answer": reply}
+
+        builder = StateGraph(State)
+        builder.add_node("search", search)
+        builder.add_node("write", write)
+        builder.add_edge(START, "search")
+        builder.add_edge("search", "write")
+        builder.add_edge("write", END)
+        config = {"callbacks": [DexoraCallbackHandler(client=client)]}
+        result = await tracer.run(builder.compile(), {"question": "Q"}, config=config)
+
+        assert result["answer"] == "A"
+        client.shutdown()
+        (t,) = emitter.sent
+        assert t["status"] == "completed"
+        assert t["metadata"] == {"question": "Q", "answer": "A"}
+        assert [s["name"] for s in roots(t)] == ["graph"]
+        docs = by_type(t, "retrieval")[0]["output_data"]["documents"]
+        assert [d["content"] for d in docs] == ["d1"]
+        assert by_type(t, "llm_call")[0]["output_data"] == {"response": "A"}
+
+    async def test_failed_run_is_failed(self) -> None:
+        client, emitter = fake_client()
+        graph = AsyncMock()
+        graph.ainvoke.side_effect = RuntimeError("graph exploded")
+        with pytest.raises(RuntimeError):
+            await DexoraGraphTracer(client=client).run(graph, {})
+        client.shutdown()
+        assert emitter.sent[0]["status"] == "failed"

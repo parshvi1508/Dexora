@@ -39,7 +39,8 @@ SCENARIOS = {
 def docker_stop(container_substr: str) -> str | None:
     result = subprocess.run(
         ["docker", "ps", "--filter", f"name={container_substr}", "--format", "{{.Names}}"],
-        capture_output=True, text=True,
+        capture_output=True,
+        text=True,
     )
     names = result.stdout.strip().split("\n")
     name = next((n for n in names if n), None)
@@ -79,19 +80,21 @@ def monitor_during(duration: float) -> list[dict]:
     start = time.time()
     while time.time() - start < duration:
         health = check_health()
-        snapshots.append({
-            "elapsed_s": round(time.time() - start, 1),
-            "health": health,
-        })
+        snapshots.append(
+            {
+                "elapsed_s": round(time.time() - start, 1),
+                "health": health,
+            }
+        )
         time.sleep(2.0)
     return snapshots
 
 
 def run_scenario(name: str, config: dict, duration: float) -> dict:
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(f"SCENARIO: {name}")
     print(f"  {config['description']}")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
 
     baseline = check_health()
     if not baseline:
@@ -152,9 +155,9 @@ def main() -> None:
         r = run_scenario(name, config, args.duration)
         results.append(r)
 
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print("SUMMARY")
-    print(f"{'='*60}")
+    print(f"{'=' * 60}")
     for r in results:
         status = "PASS" if r.get("pass") else "FAIL"
         print(f"  [{status}] {r['scenario']} (recovery: {r.get('recovery_time_s', '?')}s)")

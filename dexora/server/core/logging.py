@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import logging
-import os
-import time
+import re
 from contextvars import ContextVar
 from typing import Any
 
@@ -12,6 +11,19 @@ import orjson
 
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 trace_id_var: ContextVar[str | None] = ContextVar("trace_id", default=None)
+
+
+_TOKEN = re.compile(r"([?&](?:token|api_key)=)[^&\s\"]+")
+
+
+class RedactTokens(logging.Filter):
+    """WebSocket URLs carry the key in the query string; keep it out of the logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        if "token=" in message or "api_key=" in message:
+            record.msg, record.args = _TOKEN.sub(r"\1[redacted]", message), None
+        return True
 
 
 class JSONFormatter(logging.Formatter):
@@ -51,12 +63,18 @@ def setup_logging(level: str = "INFO", json_logs: bool = True) -> None:
         root.removeHandler(h)
 
     handler = logging.StreamHandler()
+    handler.addFilter(RedactTokens())
     if json_logs:
         handler.setFormatter(JSONFormatter())
     else:
-        handler.setFormatter(logging.Formatter(
-            "%(asctime)s %(levelname)s %(name)s: %(message)s"
-        ))
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     root.addHandler(handler)
 
+    # Uvicorn installs its own handlers; route its records through the redacting one.
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        logger = logging.getLogger(name)
+        logger.handlers.clear()
+        logger.propagate = True
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+    # httpx logs full request URLs at INFO, which would include the webhook URL.
+    logging.getLogger("httpx").setLevel(logging.WARNING)

@@ -12,8 +12,10 @@ class TestEmbedder:
         embedder.reset()
 
     def test_identical_texts(self) -> None:
-        with patch.object(embedder, "_load_attempted", False), \
-             patch("dexora.server.engines.embedder.settings") as mock_s:
+        with (
+            patch.object(embedder, "_load_attempted", False),
+            patch("dexora.server.engines.embedder.settings") as mock_s,
+        ):
             mock_s.use_embeddings = False
             embedder._load_attempted = False
             embedder._model = None

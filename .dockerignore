@@ -30,3 +30,9 @@ kaggle_token.txt
 notebooks/output
 notebooks/exported_traces.json
 render.yaml
+railway.json
+evals
+# Not used by the UI
+assets/*.png
+assets/*.jpg
+assets/*.mp4

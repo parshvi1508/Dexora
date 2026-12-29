@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from dexora.server.core.auth import require_admin
 from dexora.server.core.errors import soft_endpoint
-from dexora.server.pipeline import DLQ_KEY, _push_dlq, purge_dlq
+from dexora.server.pipeline import DLQ_KEY, purge_dlq
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -51,6 +51,7 @@ async def retry_dlq(
 
     retried = 0
     failed = 0
+    requeue: list[dict] = []
     for _ in range(limit):
         entry = await redis.pop_dlq(DLQ_KEY)
         if not entry:
@@ -61,10 +62,13 @@ async def retry_dlq(
 
         try:
             if task_type == "attribution":
-                from dexora.server.engines.xai import compute_attribution
                 import uuid
+
+                from dexora.server.engines.xai import compute_attribution
+
                 result = await compute_attribution(
-                    db=db, span_id=uuid.UUID(payload["span_id"]),
+                    db=db,
+                    span_id=uuid.UUID(payload["span_id"]),
                 )
                 if result:
                     await redis.publish("attribution:ready", result)
@@ -72,9 +76,14 @@ async def retry_dlq(
             else:
                 log.warning("DLQ retry: unknown task_type=%s", task_type)
                 failed += 1
+                requeue.append(entry)
         except Exception as exc:
             log.error("DLQ retry failed: type=%s error=%s", task_type, exc)
             failed += 1
+            requeue.append(entry)
+
+    for entry in requeue:
+        await redis.push_dlq(DLQ_KEY, entry)
 
     remaining = await redis.client.llen(DLQ_KEY) if redis.available else 0
     log.info("DLQ retry: retried=%d failed=%d remaining=%d", retried, failed, remaining)

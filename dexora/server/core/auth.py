@@ -32,12 +32,17 @@ async def _resolve_key(db: DatabasePool, key_hash: str) -> dict | None:
     )
     if not row:
         return None
-    await db.execute("UPDATE api_keys SET last_used_at=now() WHERE id=$1", row["id"])
+    await db.execute(
+        """UPDATE api_keys SET last_used_at=now()
+           WHERE id=$1 AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')""",
+        row["id"],
+    )
     return {"id": row["id"], "scope": row["scope"], "key_hash": row["key_hash"]}
 
 
 async def verify_api_key(
-    request: Request, api_key: str | None = Security(_api_key_header),
+    request: Request,
+    api_key: str | None = Security(_api_key_header),
 ) -> str:
     if api_key is None:
         raise HTTPException(status_code=401, detail="missing X-API-Key header")
@@ -55,6 +60,7 @@ async def verify_api_key(
     if not hmac.compare_digest(record["key_hash"], key_hash):
         raise HTTPException(status_code=401, detail="invalid API key")
 
+    request.state.api_key_id = record["id"]
     return record["scope"]
 
 
@@ -63,7 +69,46 @@ def require_scope(*allowed: str):
         if scope not in allowed:
             raise HTTPException(status_code=403, detail=f"scope '{scope}' not permitted")
         return scope
+
     return _check
+
+
+async def create_api_key(
+    db: DatabasePool,
+    scope: str,
+    name: str,
+    raw_key: str | None = None,
+) -> str:
+    """Store a hashed key and return the raw key. Raw key is never persisted."""
+    if scope not in ("ingest", "admin"):
+        raise ValueError(f"invalid scope {scope!r}")
+    raw = raw_key or generate_api_key()
+    if not raw.startswith("dxr_"):
+        raise ValueError("API keys must start with 'dxr_'")
+    await db.execute(
+        """INSERT INTO api_keys (key_hash, scope, name) VALUES ($1, $2, $3)
+           ON CONFLICT (key_hash) DO NOTHING""",
+        hash_api_key(raw),
+        scope,
+        name,
+    )
+    return raw
+
+
+async def ensure_bootstrap_key(db: DatabasePool, raw_key: str) -> bool:
+    """Idempotently register DEXORA_ADMIN_KEY so a fresh deploy is reachable."""
+    if not raw_key:
+        return False
+    try:
+        await create_api_key(db, "admin", "bootstrap", raw_key)
+    except ValueError as exc:
+        log.error("DEXORA_ADMIN_KEY rejected: %s", exc)
+        return False
+    except Exception as exc:
+        log.error("bootstrap admin key failed (migrations applied?): %s", exc)
+        return False
+    log.info("bootstrap admin key registered")
+    return True
 
 
 require_ingest = require_scope("ingest", "admin")

@@ -13,17 +13,25 @@ log = logging.getLogger(__name__)
 
 
 class RateLimiter:
-    __slots__ = ("_rpm", "_window", "_hits", "_max_keys")
+    __slots__ = ("_rpm", "_window", "_hits", "_max_keys", "_ingest_rpm", "_trust_proxy")
 
-    def __init__(self, requests_per_minute: int = 120, max_keys: int = 10000) -> None:
+    def __init__(
+        self,
+        requests_per_minute: int = 120,
+        max_keys: int = 10000,
+        ingest_per_minute: int | None = None,
+        trust_proxy: bool = False,
+    ) -> None:
         self._rpm = requests_per_minute
+        self._ingest_rpm = ingest_per_minute or requests_per_minute
+        self._trust_proxy = trust_proxy
         self._window = 60.0
         self._hits: dict[str, deque[float]] = {}
         self._max_keys = max_keys
 
     def _client_key(self, request: Request) -> str:
         forwarded = request.headers.get("x-forwarded-for")
-        if forwarded:
+        if forwarded and self._trust_proxy:
             return forwarded.split(",")[0].strip()
         return request.client.host if request.client else "unknown"
 
@@ -40,24 +48,40 @@ class RateLimiter:
     def _evict_oldest(self) -> None:
         if len(self._hits) <= self._max_keys:
             return
-        oldest_key = min(self._hits, key=lambda k: self._hits[k][0] if self._hits[k] else float("inf"))
+        oldest_key = min(
+            self._hits, key=lambda k: self._hits[k][0] if self._hits[k] else float("inf")
+        )
         del self._hits[oldest_key]
 
     async def __call__(self, request: Request, call_next) -> Response:
-        if request.url.path in ("/api/v1/health",):
+        path = request.url.path
+        if not path.startswith("/api/") or path in ("/api/v1/health", "/api/v1/live"):
             return await call_next(request)
 
-        key = self._client_key(request)
+        ingest = path == "/api/v1/traces/ingest"
+        limit = self._ingest_rpm if ingest else self._rpm
+        key = self._client_key(request) + ("|ingest" if ingest else "")
         now = time.monotonic()
         self._prune(key, now)
 
         hits = self._hits.get(key)
-        if hits and len(hits) >= self._rpm:
+        if hits and len(hits) >= limit:
             retry_after = int(self._window - (now - hits[0])) + 1
-            log.warning("rate limited: client=%s path=%s retry_after=%ds", key, request.url.path, retry_after)
+            log.warning(
+                "rate limited: client=%s path=%s retry_after=%ds",
+                key,
+                request.url.path,
+                retry_after,
+            )
             return JSONResponse(
                 status_code=429,
-                content={"error": {"code": "RATE_LIMITED", "message": "too many requests", "detail": {"retry_after": retry_after}}},
+                content={
+                    "error": {
+                        "code": "RATE_LIMITED",
+                        "message": "too many requests",
+                        "detail": {"retry_after": retry_after},
+                    }
+                },
                 headers={"Retry-After": str(retry_after)},
             )
 
@@ -67,7 +91,7 @@ class RateLimiter:
         self._hits[key].append(now)
 
         response = await call_next(request)
-        remaining = self._rpm - len(self._hits.get(key, []))
-        response.headers["X-RateLimit-Limit"] = str(self._rpm)
+        remaining = limit - len(self._hits.get(key, []))
+        response.headers["X-RateLimit-Limit"] = str(limit)
         response.headers["X-RateLimit-Remaining"] = str(max(0, remaining))
         return response

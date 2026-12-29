@@ -1,47 +1,41 @@
-# Render Blueprint — deploy Dexora API
+# Render Blueprint: one free web service. The database is external (Neon, see DEPLOYMENT.md).
 # https://render.com/docs/blueprint-spec
-
-databases:
-  - name: dexora-db
-    plan: free
-    databaseName: dexora
-    user: dexora
-    region: oregon
+# The image applies database migrations before it starts.
 
 services:
-  - type: redis
-    name: dexora-redis
-    plan: free
-    region: oregon
-    maxmemoryPolicy: allkeys-lru
-    ipAllowList: []
-
   - type: web
-    name: dexora-api
+    name: dexora
     runtime: docker
     dockerfilePath: ./Dockerfile
     plan: free
-    region: oregon
-    healthCheckPath: /api/v1/health
+    region: singapore # keep it next to the database
+    # Not /health: Render probes every few seconds, and a query each time would keep Neon awake.
+    healthCheckPath: /api/v1/live
+    autoDeployTrigger: checksPass
     envVars:
+      # The values marked `sync: false` are asked for once, when you create the Blueprint.
       - key: DATABASE_URL
-        fromDatabase:
-          name: dexora-db
-          property: connectionString
-      - key: REDIS_URL
-        fromService:
-          name: dexora-redis
-          type: redis
-          property: connectionString
-      - key: LOG_LEVEL
-        value: info
+        sync: false
+      - key: DEXORA_ADMIN_KEY # must start with dxr_
+        sync: false
+      - key: JUDGE_API_KEY
+        sync: false
+      # Questions, documents and answers are sent to JUDGE_API_URL. Set to false to only store traces.
+      - key: JUDGE_ENABLED
+        value: "true"
+      - key: JUDGE_API_URL
+        value: https://api.groq.com/openai/v1/chat/completions
+      - key: JUDGE_MODEL
+        value: openai/gpt-oss-120b
+      - key: CHECK_CONCURRENCY
+        value: "1"
+      - key: REDIS_URL # empty: not needed for a single instance
+        value: ""
       - key: DB_POOL_MIN
         value: "1"
       - key: DB_POOL_MAX
-        value: "2"
-      - key: XAI_MAX_CONCURRENT
-        value: "2"
-      - key: AUTH_ENABLED
-        value: "true"
-      - key: CORS_ORIGINS
-        sync: false
+        value: "5"
+      - key: DB_QUERY_TIMEOUT # leaves time for a suspended database to wake
+        value: "10"
+      - key: RETENTION_DAYS
+        value: "30"

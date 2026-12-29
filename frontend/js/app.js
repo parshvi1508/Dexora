@@ -1,119 +1,136 @@
-import { setApiKey, getApiKey, connectWs, onWsEvent, getHealth, listTraces } from './api.js';
-import { register, handleRoute, navigate, getCurrentView } from './router.js';
-import { loadTraces, loadTraceDetail, loadAttribution, loadDrift, loadHealth, triggerCompute } from './views.js';
-import { toast, initParticles, preloadImages } from './components.js';
+import * as api from './api.js';
+import { attributionReady, loadAttribution, resetAttribution } from './attribution.js';
+import { loadCheckDetail, loadChecks, refreshChecks, resetChecks, setCheckAgent } from './checks.js';
+import { initParticles, toast } from './components.js';
+import { byId, num, show } from './dom.js';
+import { loadHealth } from './health.js';
+import { getCurrentView, handleRoute, leavePage, register } from './router.js';
+import { loadTraceDetail, loadTraces, refreshTraces, resetTraces, setTraceAgent } from './traces.js';
 
-// ── API Key setup ──
-function ensureApiKey() {
-  if (getApiKey()) return;
-  const params = new URLSearchParams(window.location.search);
-  const keyFromUrl = params.get('api_key');
-  if (keyFromUrl) {
-    setApiKey(keyFromUrl);
-    return;
-  }
-  // Show inline key input instead of prompt()
-  const banner = document.createElement('div');
-  banner.id = 'api-key-banner';
-  banner.style.cssText = 'position:fixed;bottom:0;left:0;right:0;z-index:999;padding:0.75rem 2rem;background:rgba(20,25,55,0.95);border-top:1px solid rgba(139,92,246,0.3);display:flex;align-items:center;gap:0.75rem;backdrop-filter:blur(12px)';
-  banner.innerHTML = `
-    <span style="color:var(--text-secondary);font-size:0.85rem">API Key:</span>
-    <input type="text" id="api-key-input" class="input-field" placeholder="Enter API key..." style="flex:1;max-width:400px">
-    <button id="api-key-save" class="btn btn-primary">Connect</button>
-    <span style="color:var(--text-muted);font-size:0.75rem">or add ?api_key=... to URL</span>
-  `;
-  document.body.appendChild(banner);
-  document.getElementById('api-key-save').addEventListener('click', () => {
-    const val = document.getElementById('api-key-input').value.trim();
-    if (val) {
-      setApiKey(val);
-      banner.remove();
-      connectWs();
-      handleRoute();
-    }
-  });
-  document.getElementById('api-key-input').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') document.getElementById('api-key-save').click();
-  });
+const KEY_FORMAT = /^dxr_[\x21-\x7e]+$/;
+const REFUSED = {
+  401: 'Dexora did not accept that key. It may be mistyped, revoked, or from another server.',
+  403: 'That key is not an admin key. Ingest keys can only send traces; this page needs a key with admin scope.',
+};
+
+// ── Routes ──
+register('#/', 'view-checks', 'checks', () => { loadChecks(); updateHeroStats(); });
+register('#/checks/:id', 'view-check', 'checks', (p) => loadCheckDetail(p.id));
+register('#/traces', 'view-traces', 'traces', () => loadTraces());
+register('#/traces/:id', 'view-detail', 'traces', (p) => loadTraceDetail(p.id));
+register('#/attribution/:id', 'view-attribution', 'traces', (p) => loadAttribution(p.id));
+register('#/health', 'view-health', 'health', () => loadHealth());
+window.addEventListener('hashchange', () => { if (api.getApiKey()) handleRoute(); });
+
+// ── Key screen ──
+function lock(message = '') {
+  api.forgetApiKey();
+  api.disconnectWs();
+  leavePage();
+  // Leave nothing readable behind for the next person at this browser.
+  [resetChecks, resetTraces, resetAttribution].forEach((reset) => reset());
+  for (const id of ['filter-check-agent', 'filter-trace-agent']) byId(id).value = '';
+  document.querySelectorAll('dialog').forEach((d) => d.close());
+  document.body.classList.add('locked');
+  byId('key-input').value = '';
+  showKeyMessage(message);
+  byId('key-input').focus();
 }
 
-// ── Register routes ──
-register('#/', 'view-traces', () => loadTraces());
-register('#/traces/:id', 'view-detail', (p) => loadTraceDetail(p.id));
-register('#/attribution/:id', 'view-attribution', (p) => loadAttribution(p.id));
-register('#/drift', 'view-drift', () => {});
-register('#/health', 'view-health', () => loadHealth());
+function unlock() {
+  document.body.classList.remove('locked');
+  showKeyMessage('');
+  api.connectWs();
+  handleRoute();
+}
 
-// ── Event bindings ──
-document.getElementById('btn-refresh')?.addEventListener('click', () => loadTraces());
-document.getElementById('btn-load-more')?.addEventListener('click', () => loadTraces({ append: true }));
-document.getElementById('btn-back-traces')?.addEventListener('click', () => navigate('#/'));
-document.getElementById('btn-back-detail')?.addEventListener('click', () => history.back());
-document.getElementById('btn-compute-attr')?.addEventListener('click', () => triggerCompute());
+function showKeyMessage(message) {
+  byId('key-message').textContent = message;
+  show(byId('key-message'), Boolean(message));
+}
 
-document.getElementById('filter-agent')?.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') loadTraces();
-});
-
-document.getElementById('btn-check-drift')?.addEventListener('click', () => {
-  const name = document.getElementById('drift-agent-input')?.value?.trim();
-  if (name) loadDrift(name);
-});
-document.getElementById('drift-agent-input')?.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') {
-    const name = e.target.value?.trim();
-    if (name) loadDrift(name);
+byId('key-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const key = byId('key-input').value.trim();
+  if (!KEY_FORMAT.test(key)) {
+    showKeyMessage('Dexora keys start with "dxr_". Copy the whole key and try again.');
+    return;
   }
-});
-
-// ── WebSocket events ──
-onWsEvent((msg) => {
-  if (msg.event === 'trace:new') {
-    toast(`New trace from ${msg.data?.agent_name || 'agent'}`, 'info');
-    if (getCurrentView() === 'view-traces') loadTraces();
-  }
-  if (msg.event === 'attribution:ready') {
-    toast('Attribution computation complete', 'success');
-    if (getCurrentView() === 'view-attribution') {
-      const spanId = msg.data?.span_id;
-      if (spanId) loadAttribution(spanId);
-    }
-  }
-  if (msg.event === 'drift:alert') {
-    const agentName = msg.data?.agent_name || 'agent';
-    toast(`Drift detected for ${agentName}`, 'warning');
-    const badge = document.getElementById('drift-badge');
-    if (badge) {
-      badge.textContent = '!';
-      badge.style.display = 'inline-block';
-    }
-    if (getCurrentView() === 'view-drift') {
-      if (agentName) loadDrift(agentName);
-    }
-  }
-});
-
-// ── Hero stats ──
-async function updateHeroStats() {
+  const btn = byId('key-submit');
+  btn.disabled = true;
+  showKeyMessage('');
+  api.setApiKey(key);
   try {
-    const health = await getHealth();
-    const el = document.getElementById('hero-status');
-    if (el) el.textContent = health.status === 'healthy' ? 'Healthy' : 'Degraded';
-  } catch {
-    const el = document.getElementById('hero-status');
-    if (el) el.textContent = 'Offline';
+    await api.listTraces({ limit: 1 }); // any admin endpoint proves the key
+    byId('key-input').value = '';
+    unlock();
+  } catch (err) {
+    // 401 and 403 already went through onAuthError.
+    if (!REFUSED[err.status]) {
+      api.forgetApiKey();
+      showKeyMessage(err.message);
+    }
+  } finally {
+    btn.disabled = false;
   }
-  try {
-    const data = await listTraces({ limit: 1 });
-    const countEl = document.getElementById('hero-trace-count');
-    if (countEl && data.traces) countEl.textContent = data.total_count ?? data.traces.length;
-  } catch {}
+});
+
+api.onAuthError((status) => lock(REFUSED[status]));
+byId('btn-forget-key').addEventListener('click', () => lock('The key was removed from this browser.'));
+
+/** Older versions accepted ?api_key=. URLs end up in history and logs, so drop it unread. */
+function stripKeyFromUrl() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('api_key')) return false;
+  url.searchParams.delete('api_key');
+  history.replaceState(null, '', url);
+  return true;
+}
+
+// ── Events ──
+byId('btn-refresh-checks').addEventListener('click', () => loadChecks());
+byId('btn-more-checks').addEventListener('click', () => loadChecks({ append: true }));
+byId('btn-refresh-traces').addEventListener('click', () => loadTraces());
+byId('btn-more-traces').addEventListener('click', () => loadTraces({ append: true }));
+byId('btn-back-detail').addEventListener('click', () => history.back());
+
+function bindFilter(formId, inputId, apply) {
+  byId(formId).addEventListener('submit', (e) => {
+    e.preventDefault();
+    apply(byId(inputId).value.trim());
+  });
+}
+bindFilter('check-filter-form', 'filter-check-agent', setCheckAgent);
+bindFilter('trace-filter-form', 'filter-trace-agent', setTraceAgent);
+
+api.onWsEvent((msg) => {
+  const event = msg?.event;
+  if (event === 'trace:new' || event === 'check:ready') {
+    if (getCurrentView() === 'view-checks') refreshChecks();
+    if (getCurrentView() === 'view-traces') refreshTraces();
+  }
+  if (event === 'check:ready' && msg.data?.verdict === 'unsupported') {
+    toast('An answer has claims its documents do not support', 'warning');
+  }
+  if (event === 'attribution:ready' && getCurrentView() === 'view-attribution') {
+    attributionReady(msg.data?.span_id);
+  }
+});
+
+function updateHeroStats() {
+  api.getHealth()
+    .then((health) => { byId('hero-status').textContent = health.status === 'healthy' ? 'Healthy' : 'Degraded'; })
+    .catch(() => { byId('hero-status').textContent = 'Offline'; });
+  api.listTraces({ limit: 1 })
+    .then((data) => { byId('hero-trace-count').textContent = num(data.total).toLocaleString(); })
+    .catch(() => {});
 }
 
 // ── Boot ──
-ensureApiKey();
-connectWs();
-handleRoute();
+const keyWasInUrl = stripKeyFromUrl();
+if (window.DEXORA_API_BASE) byId('link-docs').href = `${api.API_ORIGIN}/docs`;
+if (keyWasInUrl) {
+  lock('Keys are no longer accepted in the page address. That address is in your browser history, so replace the key if others use this browser.');
+} else if (api.getApiKey()) unlock();
+else lock();
 initParticles();
-preloadImages();
-updateHeroStats();

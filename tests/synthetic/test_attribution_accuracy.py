@@ -10,17 +10,18 @@ Each agent runs multiple iterations for statistical significance.
 from __future__ import annotations
 
 import random
+from datetime import datetime, timedelta
 
 import pytest
 
 from dexora.server.engines.xai import PerturbationEngine
-from tests.synthetic.agents.contrarian import Chunk as ContrarianChunk, ContrarianAgent
+from tests.synthetic.agents.contrarian import Chunk as ContrarianChunk
+from tests.synthetic.agents.contrarian import ContrarianAgent
 from tests.synthetic.agents.document_selector import Document, DocumentSelectorAgent
-from tests.synthetic.agents.majority_voter import Chunk as VoterChunk, MajorityVoterAgent
+from tests.synthetic.agents.majority_voter import Chunk as VoterChunk
+from tests.synthetic.agents.majority_voter import MajorityVoterAgent
 from tests.synthetic.agents.random_agent import Option, RandomAgent
 from tests.synthetic.agents.recency_bias import DatedDocument, RecencyBiasAgent
-
-from datetime import datetime, timedelta
 
 
 class TestDocumentSelectorAttribution:
@@ -59,7 +60,12 @@ class TestDocumentSelectorAttribution:
             priority_idx = rng.randint(0, 2)
             for i in range(3):
                 if i == priority_idx:
-                    docs.append(Document(text=f"document with PRIORITY flag set {rng.choice(filler_words)}", source=f"doc{i}"))
+                    docs.append(
+                        Document(
+                            text=f"document with PRIORITY flag set {rng.choice(filler_words)}",
+                            source=f"doc{i}",
+                        )
+                    )
                 else:
                     words = " ".join(rng.choices(filler_words, k=5))
                     docs.append(Document(text=f"document about {words}", source=f"doc{i}"))
@@ -117,10 +123,16 @@ class TestMajorityVoterAttribution:
             chunks = []
             for i in range(3):
                 if i < 2:
-                    chunks.append(VoterChunk(text=f"evidence supporting {majority} choice {i}", answer=majority))
+                    chunks.append(
+                        VoterChunk(
+                            text=f"evidence supporting {majority} choice {i}", answer=majority
+                        )
+                    )
                 else:
                     minority = rng.choice([a for a in answers if a != majority])
-                    chunks.append(VoterChunk(text=f"evidence supporting {minority} choice", answer=minority))
+                    chunks.append(
+                        VoterChunk(text=f"evidence supporting {minority} choice", answer=minority)
+                    )
 
             answer = agent.vote(chunks)
             segments = [{"text": c.text, "label": f"chunk{i}"} for i, c in enumerate(chunks)]
@@ -150,10 +162,13 @@ class TestRecencyBiasAttribution:
             docs = []
             for i in range(3):
                 d = base + timedelta(days=rng.randint(0, 365))
-                docs.append(DatedDocument(
-                    text=f"report from {d.strftime('%Y-%m-%d')} about topic {rng.randint(1,100)}",
-                    date=d, source=f"src{i}",
-                ))
+                docs.append(
+                    DatedDocument(
+                        text=f"report from {d.strftime('%Y-%m-%d')} about topic {rng.randint(1, 100)}",
+                        date=d,
+                        source=f"src{i}",
+                    )
+                )
 
             selected = agent.select(docs)
             if selected is None:
@@ -190,9 +205,17 @@ class TestContrarianAttribution:
             chunks = []
             for i in range(3):
                 if i == minority_idx:
-                    chunks.append(ContrarianChunk(text=f"dissenting view: {minority_ans} evidence", answer=minority_ans))
+                    chunks.append(
+                        ContrarianChunk(
+                            text=f"dissenting view: {minority_ans} evidence", answer=minority_ans
+                        )
+                    )
                 else:
-                    chunks.append(ContrarianChunk(text=f"mainstream view: {majority_ans} evidence", answer=majority_ans))
+                    chunks.append(
+                        ContrarianChunk(
+                            text=f"mainstream view: {majority_ans} evidence", answer=majority_ans
+                        )
+                    )
 
             decision = agent.decide(chunks)
             causal = agent.get_causal_inputs(chunks)
@@ -233,7 +256,9 @@ class TestRandomAgentAttribution:
 
         for seed in range(total):
             agent = RandomAgent(seed=seed)
-            options = [Option(text=f"option_{seed}_{i} content here", value=f"val_{i}") for i in range(5)]
+            options = [
+                Option(text=f"option_{seed}_{i} content here", value=f"val_{i}") for i in range(5)
+            ]
             selected = agent.select(options)
             if selected is None:
                 continue

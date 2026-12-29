@@ -3,6 +3,8 @@
 Dec 11, 2026 · @Parshvi Jain
 
 > **Note**: This is the original planning document. Actual implementation diverged in several areas — see `decisions-tradeoffs/` ADRs for rationale. Key divergences: asyncio over Celery (ADR-003), no TimescaleDB (ADR-008), asyncpg over ORM (ADR-006), rule-based router over ML classifier (ADR-021), perturbation-first over attention (ADR-020).
+>
+> **Product pivot (Dec 2026)**: Dexora is no longer positioned as "observability with XAI". It is positioned as **"RAG hallucination detection + CI gate for AI agents, free-tier self-hostable, with explainable attribution per alert"**. See SPECS 21–23 for the gap-closing specs and SPEC 22 for the hero product. Legacy specs 06, 09, 14, 22 (memory influence ADR) remain the attribution substrate underneath.
 
 ## What Dexora Is
 

@@ -1,17 +1,37 @@
-"""Drift detection: KL divergence on attribution distributions."""
+"""Drift detection: KL divergence on attribution distributions.
+
+Spans have different segment counts, so score vectors are first turned into histograms of
+attribution mass by relative position in the input. A KL of None means "not measured", which is
+not the same as "no drift".
+"""
 
 from __future__ import annotations
 
 import logging
 import math
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Any
 
 import orjson
 
 from dexora.server.core.db import DatabasePool
+from dexora.server.core.redis import RedisClient
 
 log = logging.getLogger(__name__)
+
+BASELINE_BINS = 60  # divisible by most segment counts, so re-binning stays exact
+MAX_COMPARE_BINS = 12
+
+
+def rebin(scores: list[float], bins: int) -> list[float]:
+    """Spread scores over `bins` equal slices of the input, keeping the total mass."""
+    n, out = len(scores), [0.0] * bins
+    for i, score in enumerate(scores):
+        lo, hi = i * bins, (i + 1) * bins  # segment i covers [lo, hi) in units of 1/(n*bins)
+        for b in range(lo // n, (hi - 1) // n + 1):
+            out[b] += score * (min(hi, (b + 1) * n) - max(lo, b * n)) / bins
+    return out
 
 
 class DriftDetector:
@@ -20,25 +40,38 @@ class DriftDetector:
     def __init__(self, threshold: float = 0.15) -> None:
         self._threshold = threshold
 
-    def kl_divergence(self, p: list[float], q: list[float]) -> float:
-        if len(p) != len(q) or not p:
-            return 0.0
+    def kl_divergence(self, p: list[float], q: list[float]) -> float | None:
+        """KL(p || q), or None when the two cannot be compared."""
+        if not p or not q or sum(p) <= 0 or sum(q) <= 0:
+            return None
+        if len(p) != len(q):
+            bins = min(len(p), len(q), MAX_COMPARE_BINS)
+            if bins < 2:
+                return None
+            p, q = rebin(p, bins), rebin(q, bins)
         eps = 1e-10
-        tp, tq = sum(p) or 1.0, sum(q) or 1.0
-        return max(0.0, sum(
-            (pi / tp + eps) * math.log((pi / tp + eps) / (qi / tq + eps))
-            for pi, qi in zip(p, q)
-        ))
+        tp, tq = sum(p), sum(q)
+        return max(
+            0.0,
+            sum(
+                (pi / tp + eps) * math.log((pi / tp + eps) / (qi / tq + eps))
+                for pi, qi in zip(p, q)
+            ),
+        )
 
-    def is_drifting(self, current: list[float], baseline: list[float]) -> tuple[bool, float]:
+    def is_drifting(
+        self, current: list[float], baseline: list[float]
+    ) -> tuple[bool, float | None]:
         kl = self.kl_divergence(current, baseline)
-        return kl > self._threshold, kl
+        return kl is not None and kl > self._threshold, kl
+
+
+def _load_json(val: Any) -> Any:
+    return orjson.loads(val) if isinstance(val, (str, bytes)) else val
 
 
 def _load_scores(val: object) -> list[float]:
-    if isinstance(val, (str, bytes)):
-        return orjson.loads(val)
-    return val if val else []
+    return _load_json(val) or []
 
 
 async def compute_baseline(db: DatabasePool, agent_name: str, min_samples: int = 50) -> None:
@@ -47,18 +80,17 @@ async def compute_baseline(db: DatabasePool, agent_name: str, min_samples: int =
             """SELECT a.scores FROM attributions a
                JOIN spans s ON a.span_id=s.id JOIN traces t ON s.trace_id=t.id
                WHERE t.agent_name=$1 ORDER BY a.computed_at DESC LIMIT $2""",
-            agent_name, min_samples,
+            agent_name,
+            min_samples,
         )
-        if len(rows) < min_samples:
-            log.warning("baseline: %d/%d samples for %s", len(rows), min_samples, agent_name)
+        # A vector with no mass has no signal to average.
+        all_scores = [s for s in (_load_scores(r["scores"]) for r in rows) if sum(s) > 0]
+        if len(all_scores) < min_samples:
+            log.warning("baseline: %d/%d samples for %s", len(all_scores), min_samples, agent_name)
             return
 
-        all_scores = [_load_scores(r["scores"]) for r in rows]
-        mx = max((len(s) for s in all_scores), default=0)
-        if mx == 0:
-            return
-
-        avg = [sum(s[i] if i < len(s) else 0.0 for s in all_scores) / len(all_scores) for i in range(mx)]
+        hists = [rebin([x / sum(s) for x in s], BASELINE_BINS) for s in all_scores]
+        avg = [sum(col) / len(hists) for col in zip(*hists)]
 
         await db.execute(
             """INSERT INTO drift_baselines (id,agent_name,attribution_distribution,sample_count)
@@ -66,44 +98,67 @@ async def compute_baseline(db: DatabasePool, agent_name: str, min_samples: int =
                ON CONFLICT (agent_name) DO UPDATE SET
                  attribution_distribution=EXCLUDED.attribution_distribution,
                  sample_count=EXCLUDED.sample_count, computed_at=now()""",
-            uuid.uuid4(), agent_name,
-            orjson.dumps({"distribution": avg, "length": mx}).decode(), len(all_scores),
+            uuid.uuid4(),
+            agent_name,
+            orjson.dumps({"distribution": avg, "length": BASELINE_BINS}).decode(),
+            len(all_scores),
         )
-        log.info("baseline %s: %d samples, %d dims", agent_name, len(all_scores), mx)
+        log.info("baseline %s: %d samples, %d dims", agent_name, len(all_scores), BASELINE_BINS)
     except Exception as exc:
         log.error("baseline computation failed for %s: %s", agent_name, exc)
 
 
-async def check_drift(db: DatabasePool, agent_name: str, current_scores: list[float], threshold: float = 0.15, redis: object | None = None) -> tuple[bool, float]:
+async def check_drift(
+    db: DatabasePool,
+    agent_name: str,
+    current_scores: list[float],
+    threshold: float = 0.15,
+    redis: RedisClient | None = None,
+) -> tuple[bool, float | None]:
+    """Returns (drifting, kl). kl is None when drift was not measured."""
     try:
-        row = await db.fetchrow("SELECT attribution_distribution FROM drift_baselines WHERE agent_name=$1", agent_name)
+        row = await db.fetchrow(
+            "SELECT attribution_distribution FROM drift_baselines WHERE agent_name=$1", agent_name
+        )
         if not row:
-            return False, 0.0
+            return False, None
 
-        dist = orjson.loads(row["attribution_distribution"]) if isinstance(row["attribution_distribution"], (str, bytes)) else row["attribution_distribution"]
+        dist = _load_json(row["attribution_distribution"])
         baseline = dist.get("distribution", [])
         det = DriftDetector(threshold)
-        drifting, kl = det.is_drifting(current_scores, baseline)
+        _, kl = det.is_drifting(current_scores, baseline)
 
-        if drifting:
+        if kl is None:
+            log.warning("drift not measured for %s: scores are not comparable", agent_name)
+        drifting = kl is not None and kl > threshold
+        if kl is not None and drifting:
             alert_id = uuid.uuid4()
             await db.execute(
-                "INSERT INTO drift_alerts (id,agent_name,kl_divergence,threshold,details) VALUES ($1,$2,$3,$4,$5)",
-                alert_id, agent_name, kl, threshold,
-                orjson.dumps({"current_len": len(current_scores), "baseline_len": len(baseline)}).decode(),
+                """INSERT INTO drift_alerts (id,agent_name,kl_divergence,threshold,details)
+                   VALUES ($1,$2,$3,$4,$5)""",
+                alert_id,
+                agent_name,
+                kl,
+                threshold,
+                orjson.dumps(
+                    {"current_len": len(current_scores), "baseline_len": len(baseline)}
+                ).decode(),
             )
             log.warning("drift %s: KL=%.4f > %.4f", agent_name, kl, threshold)
             if redis is not None:
                 try:
-                    await redis.publish("drift:alert", {
-                        "agent_name": agent_name,
-                        "kl_divergence": round(kl, 4),
-                        "threshold": threshold,
-                        "triggered_at": datetime.now(timezone.utc).isoformat(),
-                    })
+                    await redis.publish(
+                        "drift:alert",
+                        {
+                            "agent_name": agent_name,
+                            "kl_divergence": round(kl, 4),
+                            "threshold": threshold,
+                            "triggered_at": datetime.now(UTC).isoformat(),
+                        },
+                    )
                 except Exception:
                     log.debug("drift:alert publish failed for %s", agent_name)
         return drifting, kl
     except Exception as exc:
         log.error("drift check failed for %s: %s", agent_name, exc)
-        return False, 0.0
+        return False, None

@@ -9,6 +9,7 @@ from typing import Any
 import asyncpg
 
 from dexora.server.core.config import Settings
+from dexora.server.core.dsn import asyncpg_dsn
 
 log = logging.getLogger(__name__)
 
@@ -38,20 +39,30 @@ class DatabasePool:
         for attempt in range(retries + 1):
             try:
                 self._pool = await asyncpg.create_pool(
-                    self._settings.database_url,
+                    asyncpg_dsn(self._settings.database_url),
                     min_size=self._settings.db_pool_min,
                     max_size=self._settings.db_pool_max,
                     command_timeout=self._settings.db_query_timeout,
+                    # Neon's "-pooler" host is PgBouncer, which moves clients between sessions.
+                    statement_cache_size=0 if "-pooler." in self._settings.database_url else 100,
                 )
-                log.info("db pool up (min=%d max=%d timeout=%.1fs)",
-                         self._settings.db_pool_min, self._settings.db_pool_max,
-                         self._settings.db_query_timeout)
+                log.info(
+                    "db pool up (min=%d max=%d timeout=%.1fs)",
+                    self._settings.db_pool_min,
+                    self._settings.db_pool_max,
+                    self._settings.db_query_timeout,
+                )
                 return True
             except Exception as exc:
                 if attempt < retries:
-                    wait = backoff * (2 ** attempt)
-                    log.warning("db connect attempt %d/%d failed: %s (retry in %.1fs)",
-                                attempt + 1, retries + 1, exc, wait)
+                    wait = backoff * (2**attempt)
+                    log.warning(
+                        "db connect attempt %d/%d failed: %s (retry in %.1fs)",
+                        attempt + 1,
+                        retries + 1,
+                        exc,
+                        wait,
+                    )
                     await asyncio.sleep(wait)
                 else:
                     log.error("db connect failed after %d attempts: %s", retries + 1, exc)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -12,7 +12,7 @@ from httpx import AsyncClient
 def _make_trace(agent: str = "integ_agent") -> dict:
     tid = str(uuid4())
     sid = str(uuid4())
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     return {
         "id": tid,
         "agent_name": agent,
@@ -23,18 +23,20 @@ def _make_trace(agent: str = "integ_agent") -> dict:
         "total_tokens": 200,
         "total_cost_usd": 0.004,
         "model_used": "gpt-4",
-        "spans": [{
-            "id": sid,
-            "name": "llm_call",
-            "span_type": "llm_call",
-            "started_at": now,
-            "ended_at": now,
-            "input_data": {"prompt": "test"},
-            "output_data": {"response": "test"},
-            "tokens_used": 200,
-            "model": "gpt-4",
-            "metadata": {},
-        }],
+        "spans": [
+            {
+                "id": sid,
+                "name": "llm_call",
+                "span_type": "llm_call",
+                "started_at": now,
+                "ended_at": now,
+                "input_data": {"prompt": "test"},
+                "output_data": {"response": "test"},
+                "tokens_used": 200,
+                "model": "gpt-4",
+                "metadata": {},
+            }
+        ],
     }
 
 
@@ -73,19 +75,21 @@ class TestTraceIngest:
     @pytest.mark.asyncio
     async def test_ingest_multiple_spans(self, client: AsyncClient) -> None:
         payload = _make_trace()
-        now = datetime.now(timezone.utc).isoformat()
-        payload["spans"].append({
-            "id": str(uuid4()),
-            "name": "tool_call",
-            "span_type": "tool_call",
-            "started_at": now,
-            "ended_at": now,
-            "input_data": {"tool": "search"},
-            "output_data": {"result": "found"},
-            "tokens_used": 50,
-            "model": "gpt-4",
-            "metadata": {},
-        })
+        now = datetime.now(UTC).isoformat()
+        payload["spans"].append(
+            {
+                "id": str(uuid4()),
+                "name": "tool_call",
+                "span_type": "tool_call",
+                "started_at": now,
+                "ended_at": now,
+                "input_data": {"tool": "search"},
+                "output_data": {"result": "found"},
+                "tokens_used": 50,
+                "model": "gpt-4",
+                "metadata": {},
+            }
+        )
         resp = await client.post("/api/v1/traces/ingest", json=payload)
         assert resp.status_code == 201
         assert resp.json()["spans_ingested"] == 2
@@ -129,7 +133,9 @@ class TestTraceQuery:
         assert len(body1["traces"]) == 2
         assert body1["next_cursor"] is not None
 
-        resp2 = await client.get(f"/api/v1/traces?agent_name={agent}&limit=2&cursor={body1['next_cursor']}")
+        resp2 = await client.get(
+            f"/api/v1/traces?agent_name={agent}&limit=2&cursor={body1['next_cursor']}"
+        )
         body2 = resp2.json()
         assert len(body2["traces"]) == 2
         ids1 = {t["id"] for t in body1["traces"]}
