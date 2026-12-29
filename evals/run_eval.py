@@ -55,6 +55,19 @@ def fingerprint(record: dict) -> str:
     return hashlib.sha256(detector + json.dumps([parts, item]).encode()).hexdigest()[:16]
 
 
+def outcome(record: dict, item: dict) -> str:
+    """One log line that says whether Dexora was right, not just whether the call worked."""
+    if "error" in item:
+        return f"NOT SCORED: {item['error']}"
+    flagged = risk_score(item["result"]) > 0
+    human = bool(record["label"])
+    if flagged == human:
+        judged = "right"
+    else:
+        judged = "WRONG: false alarm" if flagged else "WRONG: missed hallucination"
+    return f"{judged} (Dexora: {item['result']['verdict']}, human: {'bad' if human else 'good'})"
+
+
 def load_done(path: Path) -> dict[str, dict]:
     """Latest output line per item. A line cut off by a crash is ignored."""
     done = {}
@@ -96,6 +109,7 @@ class Runner:
                 if delay > MAX_WAIT_SECONDS:
                     raise StopRunError(f"{exc}; server asks to wait {delay:.0f}s") from None
                 if exc.status == 429:
+                    print(f"  rate limit (HTTP 429), waiting {delay:.0f}s", flush=True)
                     self._paused_until = max(self._paused_until, time.monotonic() + delay)
                 else:
                     await self._sleep(delay)
@@ -135,7 +149,10 @@ async def run(
                 done[record["id"]] = item
                 f.write(json.dumps(item, ensure_ascii=False) + "\n")
                 f.flush()
-                print(f"[{len(done)}/{len(records)}] {item['id']}: {item.get('error') or 'ok'}")
+                print(
+                    f"[{len(done)}/{len(records)}] {item['id']}: {outcome(record, item)}",
+                    flush=True,
+                )
 
         await asyncio.gather(*(worker() for _ in range(concurrency)))
     return done, stopped

@@ -1,6 +1,8 @@
 # Detector evaluation
 
-**No result has been measured yet.** Until a full run on RAGTruth is recorded here, do not quote an accuracy for Dexora.
+**No complete result yet.** Until a full run on RAGTruth is recorded here, do not quote an accuracy for Dexora.
+
+Partial run, 68 of 900 items, 11 of them hallucinated (30 December 2026, `openai/gpt-oss-120b`): AUROC 0.71 (95% interval 0.54 to 0.84), below the gate. It caught 10 of 11 hallucinated answers, but also flagged 37 of 57 good ones. Precision is 0.21: four of five flags were false alarms.
 
 ## Gate
 
@@ -33,7 +35,7 @@ The run sends every question, document and answer to `JUDGE_API_URL`, using the 
 
 Each finished item is saved to `<out>.items.jsonl`. Run the same command again to continue after a stop or to retry failed items. Saved items are ignored when the judge model, URL or detector code changes. The run waits when the server sends a rate limit, and stops if the wait is longer than five minutes.
 
-On 30 December 2026 the [Groq limits page](https://console.groq.com/docs/rate-limits) listed 100 requests and 200,000 tokens a day for `openai/gpt-oss-120b`. Every item takes at least one request, so spread a large run over several days, or use another OpenAI-compatible endpoint.
+On 30 December 2026 the [Groq limits page](https://console.groq.com/docs/rate-limits) listed 8,000 tokens a minute, 100 requests and 200,000 tokens a day for `openai/gpt-oss-120b`. The limits apply to the organisation, so more keys do not raise them. An item of this set used about 2,900 tokens, so one day covers about 68 items, and a wait after every few items is normal.
 
 ## Reading the results
 
