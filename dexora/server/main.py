@@ -6,11 +6,11 @@ import asyncio
 import logging
 import time
 import uuid
-from collections import defaultdict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import asyncpg
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -19,21 +19,26 @@ from fastapi.staticfiles import StaticFiles
 
 from dexora import __version__
 from dexora.server.checks import judge_ready
-from dexora.server.core.auth import ensure_bootstrap_key, require_admin
+from dexora.server.core.auth import AuthContext, ensure_bootstrap_key, require_operator
 from dexora.server.core.blob import BlobStore, R2Config
 from dexora.server.core.config import settings
-from dexora.server.core.db import DatabasePool, DatabaseUnavailable
-from dexora.server.core.errors import error_response
+from dexora.server.core.db import OUTAGE_ERRORS, DatabasePool, is_outage
+from dexora.server.core.errors import database_down, error_response
 from dexora.server.core.logging import request_id_var, setup_logging
 from dexora.server.core.ratelimit import RateLimiter
 from dexora.server.core.redis import RedisClient
+from dexora.server.core.selfmetrics import latency_summary, request_metrics
 from dexora.server.core.tasks import TaskRunner
 
 log = logging.getLogger(__name__)
 
-request_metrics: dict[str, list[float]] = defaultdict(list)
 MAX_METRIC_SAMPLES = 1000
 RECONNECT_SECONDS = 10
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+}
 
 
 async def _background(db: DatabasePool, redis: RedisClient, blob: BlobStore) -> None:
@@ -55,7 +60,7 @@ async def _background(db: DatabasePool, redis: RedisClient, blob: BlobStore) -> 
         async with asyncio.TaskGroup() as group:
             group.create_task(dlq_purge_loop(redis))
             if settings.auto_attribution_enabled:
-                group.create_task(subscribe_and_process(db, redis))
+                group.create_task(subscribe_and_process(db, redis, blob))
 
     if not db.available:
         while not db.available:
@@ -153,6 +158,7 @@ def create_app() -> FastAPI:
         request_id_var.set(rid)
         response = await call_next(request)
         response.headers["X-Request-Id"] = rid
+        response.headers.update(SECURITY_HEADERS)
         return response
 
     max_body_bytes = 1_048_576
@@ -160,20 +166,14 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def payload_size_middleware(request: Request, call_next) -> Response:
+        # Postgres text cannot hold NUL, so no path or query with one can match anything.
+        if b"%00" in request.scope.get("raw_path", b"") + request.scope["query_string"]:
+            return error_response(400, "INVALID_CHARACTER", "NUL is not allowed in a URL")
         cl = request.headers.get("content-length")
         cl_int = 0
         if cl is None and "transfer-encoding" in request.headers:
             # Without a length the size cap below could be bypassed.
-            return JSONResponse(
-                status_code=411,
-                content={
-                    "error": {
-                        "code": "LENGTH_REQUIRED",
-                        "message": "content-length is required",
-                        "detail": {},
-                    }
-                },
-            )
+            return error_response(411, "LENGTH_REQUIRED", "content-length is required")
         if cl:
             try:
                 cl_int = int(cl)
@@ -181,30 +181,14 @@ def create_app() -> FastAPI:
                 log.warning(
                     "rejected request: malformed content-length=%r path=%s", cl, request.url.path
                 )
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "error": {
-                            "code": "INVALID_CONTENT_LENGTH",
-                            "message": "content-length must be integer",
-                            "detail": {},
-                        }
-                    },
+                return error_response(
+                    400, "INVALID_CONTENT_LENGTH", "content-length must be integer"
                 )
         if cl_int > max_body_bytes:
             log.warning(
                 "rejected request: payload too large %d bytes path=%s", cl_int, request.url.path
             )
-            return JSONResponse(
-                status_code=413,
-                content={
-                    "error": {
-                        "code": "PAYLOAD_TOO_LARGE",
-                        "message": f"max {max_body_bytes} bytes",
-                        "detail": {},
-                    }
-                },
-            )
+            return error_response(413, "PAYLOAD_TOO_LARGE", f"max {max_body_bytes} bytes")
         response = await call_next(request)
         if cl_int > warn_body_bytes:
             response.headers["X-Payload-Warning"] = f"payload {cl} bytes exceeds recommended 100KB"
@@ -231,6 +215,8 @@ def create_app() -> FastAPI:
     from dexora.server.api.checks import router as checks_router
     from dexora.server.api.drift import router as drift_router
     from dexora.server.api.kaggle import router as kaggle_router
+    from dexora.server.api.observability import router as observability_router
+    from dexora.server.api.replay import router as replay_router
     from dexora.server.api.router import router as inference_router
     from dexora.server.api.traces import router as traces_router
 
@@ -241,6 +227,8 @@ def create_app() -> FastAPI:
     app.include_router(drift_router, prefix="/api/v1", tags=["drift"])
     app.include_router(inference_router, prefix="/api/v1", tags=["router"])
     app.include_router(admin_router, prefix="/api/v1", tags=["admin"])
+    app.include_router(replay_router, prefix="/api/v1", tags=["replay"])
+    app.include_router(observability_router, prefix="/api/v1", tags=["observability"])
 
     @app.get("/api/v1/live")
     async def live() -> dict:
@@ -262,38 +250,24 @@ def create_app() -> FastAPI:
         return JSONResponse(content=body, status_code=200 if db_ok else 503)
 
     @app.get("/api/v1/metrics")
-    async def metrics(_scope: str = Depends(require_admin)) -> dict:
-        result = {}
-        for path, samples in request_metrics.items():
-            if not samples:
-                continue
-            s = sorted(samples)
-            result[path] = {
-                "count": len(s),
-                "p50_ms": round(s[len(s) // 2], 1),
-                "p99_ms": round(s[int(len(s) * 0.99)], 1),
-                "avg_ms": round(sum(s) / len(s), 1),
-            }
-        return result
+    async def metrics(_ctx: AuthContext = Depends(require_operator)) -> dict:
+        return latency_summary()
 
-    # Auth runs before the endpoint, so a dead database surfaces here first.
-    @app.exception_handler(DatabaseUnavailable)
-    async def database_down(request: Request, exc: DatabaseUnavailable) -> JSONResponse:
-        return error_response(503, "SERVICE_DEGRADED", "database unavailable, try again later")
+    # Auth runs before the endpoint, so a dead database surfaces here first. Each type needs an
+    # entry: Starlette's handler for plain Exception answers but then raises the error again.
+    async def outage(request: Request, exc: Exception) -> JSONResponse:
+        if is_outage(exc):
+            log.warning("database unavailable: %s", exc)
+            return database_down()
+        raise exc
+
+    for error_type in (*OUTAGE_ERRORS, asyncpg.InterfaceError):
+        app.add_exception_handler(error_type, outage)
 
     @app.exception_handler(Exception)
     async def global_exc(request: Request, exc: Exception) -> JSONResponse:
         log.exception("unhandled: %s", exc)
-        return JSONResponse(
-            status_code=500,
-            content={
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": "internal server error",
-                    "detail": {},
-                }
-            },
-        )
+        return error_response(500, "INTERNAL_ERROR", "internal server error")
 
     frontend_dir = Path(__file__).resolve().parent.parent.parent / "frontend"
     assets_dir = Path(__file__).resolve().parent.parent.parent / "assets"

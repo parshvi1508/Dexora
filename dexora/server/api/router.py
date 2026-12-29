@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
 
-from dexora.server.core.auth import require_admin
+from dexora.server.core.auth import AuthContext, require_admin
 from dexora.server.core.errors import soft_endpoint
 from dexora.server.engines.router import ComplexityClassifier
 
@@ -22,7 +22,8 @@ def _get_clf() -> ComplexityClassifier:
 @router.get("/router/classify")
 @soft_endpoint
 async def classify_query(
-    text: str = Query(..., min_length=1, max_length=4096), _scope: str = Depends(require_admin)
+    text: str = Query(..., min_length=1, max_length=4096),
+    _ctx: AuthContext = Depends(require_admin),
 ) -> dict:
     r = _get_clf().classify(text)
     return {

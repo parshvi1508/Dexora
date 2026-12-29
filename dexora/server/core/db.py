@@ -18,6 +18,24 @@ class DatabaseUnavailable(Exception):
     """Raised when DB pool not connected and operation attempted."""
 
 
+OUTAGE_ERRORS: tuple[type[Exception], ...] = (
+    DatabaseUnavailable,
+    OSError,  # includes TimeoutError and refused connections
+    asyncpg.PostgresConnectionError,
+    asyncpg.CannotConnectNowError,
+    asyncpg.AdminShutdownError,
+    asyncpg.CrashShutdownError,
+    asyncpg.TooManyConnectionsError,
+)
+
+
+def is_outage(exc: Exception) -> bool:
+    """The database is unreachable or overloaded, as opposed to a bug in a query."""
+    if isinstance(exc, asyncpg.InterfaceError):
+        return "clos" in str(exc)  # "connection is closed", "pool is closing"
+    return isinstance(exc, OUTAGE_ERRORS)
+
+
 class DatabasePool:
     __slots__ = ("_settings", "_pool")
 
@@ -97,3 +115,14 @@ class DatabasePool:
             return await self.fetchval("SELECT 1") == 1
         except Exception:
             return False
+
+    def pool_stats(self) -> dict[str, int] | None:
+        """Connection pool occupancy, for the operator."""
+        if not self.available:
+            return None
+        return {
+            "size": self.pool.get_size(),
+            "min_size": self.pool.get_min_size(),
+            "max_size": self.pool.get_max_size(),
+            "idle": self.pool.get_idle_size(),
+        }

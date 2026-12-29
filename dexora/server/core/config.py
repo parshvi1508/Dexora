@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     llm_provider: str = "groq"
     # Attribution sends span text to the LLM many times per span, so it is opt-in.
     auto_attribution_enabled: bool = False
+    pipeline_max_concurrent: int = 10
 
     # Hallucination judge (SPEC 24). Off by default: it sends trace text to judge_api_url.
     judge_enabled: bool = False

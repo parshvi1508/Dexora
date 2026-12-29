@@ -34,12 +34,20 @@ from dexora.server.checks import (
     judge_ready,
     wake_workers,
 )
-from dexora.server.core.auth import require_admin, require_ingest
+from dexora.server.core.auth import (
+    DEFAULT_TENANT,
+    AuthContext,
+    authenticate,
+    require_admin,
+    require_ingest,
+)
 from dexora.server.core.blob import BlobStore, should_offload
 from dexora.server.core.config import settings
 from dexora.server.core.db import DatabasePool
 from dexora.server.core.errors import error_response, soft_endpoint
-from dexora.server.core.redis import RedisClient
+from dexora.server.core.jsonsafe import loads
+from dexora.server.core.redis import RedisClient, attribution_key
+from dexora.server.core.selfmetrics import record_ingest
 from dexora.server.models.trace import (
     SpanCreate,
     SpanResponse,
@@ -50,17 +58,13 @@ from dexora.server.models.trace import (
     TraceResponse,
     TraceStatus,
 )
+from dexora.server.pipeline import dispatch_trace
 
 _scrubber = PIIScrubber()
+SCRUB_INLINE_BYTES = 20_000
 
 log = logging.getLogger(__name__)
 router = APIRouter()
-
-
-def _jsonb(val: Any) -> dict | None:
-    if val is None:
-        return None
-    return orjson.loads(val) if isinstance(val, (str, bytes)) else val
 
 
 def _deps(r: Request) -> tuple[DatabasePool, RedisClient]:
@@ -69,6 +73,18 @@ def _deps(r: Request) -> tuple[DatabasePool, RedisClient]:
 
 def _blob(r: Request) -> BlobStore:
     return r.app.state.blob
+
+
+def _scrub(payload: TraceIngest) -> None:
+    for s in payload.spans:
+        if s.input_data:
+            s.input_data = _scrubber.scrub_dict(s.input_data)
+        if s.output_data:
+            s.output_data = _scrubber.scrub_dict(s.output_data)
+        if s.metadata:
+            s.metadata = _scrubber.scrub_dict(s.metadata)
+    if payload.metadata:
+        payload.metadata = _scrubber.scrub_dict(payload.metadata)
 
 
 async def _maybe_offload_span(
@@ -102,7 +118,7 @@ async def _hydrate_span_payload(
 ) -> tuple[dict | None, dict | None]:
     """Return (input, output) honoring tiered storage with Redis cache."""
     if payload_inline or not payload_url:
-        return _jsonb(raw_input), _jsonb(raw_output)
+        return loads(raw_input), loads(raw_output)
     cache_key = f"blob:{span_id}"
     try:
         cached = await redis.get(cache_key)
@@ -120,6 +136,51 @@ async def _hydrate_span_payload(
     except Exception:
         pass
     return data.get("input"), data.get("output")
+
+
+async def load_spans(
+    db: DatabasePool, redis: RedisClient, blob: BlobStore, trace_id: UUID
+) -> list[SpanResponse]:
+    """Spans with their payloads. The caller has checked that the tenant owns the trace."""
+    rows = await db.fetch(
+        """SELECT id,trace_id,parent_span_id,name,span_type,started_at,ended_at,
+           input_data,output_data,tokens_used,model,metadata,
+           payload_url,payload_inline
+           FROM spans WHERE trace_id=$1 ORDER BY started_at""",
+        trace_id,
+    )
+
+    hydrated = await asyncio.gather(
+        *(
+            _hydrate_span_payload(
+                blob,
+                redis,
+                s["id"],
+                s["payload_url"],
+                s["payload_inline"],
+                s["input_data"],
+                s["output_data"],
+            )
+            for s in rows
+        )
+    )
+    return [
+        SpanResponse(
+            id=s["id"],
+            trace_id=s["trace_id"],
+            parent_span_id=s["parent_span_id"],
+            name=s["name"],
+            span_type=s["span_type"],
+            started_at=s["started_at"],
+            ended_at=s["ended_at"],
+            input_data=in_d,
+            output_data=out_d,
+            tokens_used=s["tokens_used"],
+            model=s["model"],
+            metadata=loads(s["metadata"]) or {},
+        )
+        for s, (in_d, out_d) in zip(rows, hydrated)
+    ]
 
 
 class TraceConflict(Exception):
@@ -168,9 +229,10 @@ def judge_input_hash(payload: TraceIngest) -> str | None:
 
 
 async def _store_trace(
-    db: DatabasePool, blob: BlobStore, payload: TraceIngest, owner: UUID | None
+    db: DatabasePool, blob: BlobStore, payload: TraceIngest, ctx: AuthContext
 ) -> None:
     """Store trace, spans and check job together, or nothing at all."""
+    owner = ctx.key_id
     span_ids = [s.id for s in payload.spans]
     input_hash = judge_input_hash(payload)
     # Reject foreign traces before any payload is uploaded to blob storage.
@@ -193,8 +255,8 @@ async def _store_trace(
     async with db.pool.acquire() as conn, conn.transaction():
         saved = await conn.fetchval(
             """INSERT INTO traces (id, agent_name, status, started_at, ended_at,
-               metadata, total_tokens, total_cost_usd, model_used, owner_key_id)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+               metadata, total_tokens, total_cost_usd, model_used, owner_key_id, tenant_id)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
                ON CONFLICT (id) DO UPDATE SET
                  status=EXCLUDED.status, ended_at=EXCLUDED.ended_at,
                  metadata=EXCLUDED.metadata, total_tokens=EXCLUDED.total_tokens,
@@ -211,6 +273,7 @@ async def _store_trace(
             payload.total_cost_usd,
             payload.model_used,
             owner,
+            ctx.tenant_id,
         )
         if saved is None:
             raise TraceConflict("trace id belongs to another API key")
@@ -248,14 +311,15 @@ async def _store_trace(
                     url,
                     inline,
                     size or None,
+                    ctx.tenant_id,
                 )
             )
         if args:
             await conn.executemany(
                 """INSERT INTO spans (id,trace_id,parent_span_id,name,span_type,
                    started_at,ended_at,input_data,output_data,tokens_used,model,metadata,
-                   payload_url,payload_inline,payload_bytes)
-                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+                   payload_url,payload_inline,payload_bytes,tenant_id)
+                   VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
                    ON CONFLICT (id) DO UPDATE SET
                      ended_at=EXCLUDED.ended_at, input_data=EXCLUDED.input_data,
                      output_data=EXCLUDED.output_data, tokens_used=EXCLUDED.tokens_used,
@@ -276,40 +340,32 @@ async def _store_trace(
 @router.post("/traces/ingest", status_code=201, response_model=None)
 @soft_endpoint
 async def ingest_trace(
-    payload: TraceIngest, request: Request, _scope: str = Depends(require_ingest)
+    payload: TraceIngest, request: Request, ctx: AuthContext = Depends(require_ingest)
 ) -> dict | JSONResponse:
     db, redis = _deps(request)
 
     payload.agent_name = unicodedata.normalize("NFC", payload.agent_name)
-
-    for s in payload.spans:
-        if s.ended_at and s.ended_at < s.started_at:
-            log.warning("span %s: started_at > ended_at (clock skew?)", s.id)
-        if s.input_data:
-            s.input_data = _scrubber.scrub_dict(s.input_data)
-        if s.output_data:
-            s.output_data = _scrubber.scrub_dict(s.output_data)
-        if s.metadata:
-            s.metadata = _scrubber.scrub_dict(s.metadata)
-
-    if payload.metadata:
-        payload.metadata = _scrubber.scrub_dict(payload.metadata)
+    if int(request.headers.get("content-length") or 0) > SCRUB_INLINE_BYTES:
+        await asyncio.to_thread(_scrub, payload)  # large texts would hold up every other request
+    else:
+        _scrub(payload)
 
     try:
-        await _store_trace(db, _blob(request), payload, getattr(request.state, "api_key_id", None))
+        await _store_trace(db, _blob(request), payload, ctx)
     except TraceConflict as exc:
         return error_response(409, "TRACE_CONFLICT", str(exc))
 
-    await notify(
-        redis,
-        "trace:new",
-        {
-            "trace_id": str(payload.id),
-            "agent_name": payload.agent_name,
-            "status": payload.status,
-            "span_count": len(payload.spans),
-        },
-    )
+    event = {
+        "trace_id": str(payload.id),
+        "tenant_id": ctx.tenant_id,
+        "agent_name": payload.agent_name,
+        "status": payload.status,
+        "span_count": len(payload.spans),
+    }
+    await notify(redis, "trace:new", event)
+    if settings.auto_attribution_enabled:
+        await dispatch_trace(db, redis, _blob(request), request.app.state.task_runner, event)
+    record_ingest(len(payload.spans))
 
     log.info(
         "trace ingested: id=%s agent=%s spans=%d",
@@ -320,26 +376,33 @@ async def ingest_trace(
     return {"trace_id": str(payload.id), "spans_ingested": len(payload.spans)}
 
 
+def _trace_fields(row: Any) -> dict[str, Any]:
+    return {
+        **dict(row),
+        "metadata": loads(row["metadata"]) or {},
+        "total_cost_usd": float(row["total_cost_usd"]),
+    }
+
+
 @router.get("/traces", response_model=None)
 @soft_endpoint
 async def list_traces(
     request: Request,
     cursor: str | None = None,
-    limit: int = Query(50, le=200),
+    limit: int = Query(50, ge=1, le=200),
     agent_name: str | None = None,
-    status: str | None = None,
-    _scope: str = Depends(require_admin),
+    status: TraceStatus | None = None,
+    ctx: AuthContext = Depends(require_admin),
 ) -> TraceListResponse | JSONResponse:
-    limit = max(1, limit)
     db, _ = _deps(request)
 
-    conds: list[str] = []
-    params: list[object] = []
+    conds = ["tenant_id=$1"]
+    params: list[object] = [ctx.tenant_id]
     for column, value in (("agent_name", agent_name), ("status", status)):
         if value:
             params.append(value)
             conds.append(f"{column}=${len(params)}")
-    where = f"WHERE {' AND '.join(conds)}" if conds else ""
+    where = f"WHERE {' AND '.join(conds)}"
     total = await db.fetchval(f"SELECT COUNT(*) FROM traces {where}", *params)
 
     if cursor:
@@ -362,21 +425,7 @@ async def list_traces(
     more = len(rows) > limit
     rows = rows[:limit]
 
-    traces = [
-        TraceResponse(
-            id=r["id"],
-            agent_name=r["agent_name"],
-            status=r["status"],
-            started_at=r["started_at"],
-            ended_at=r["ended_at"],
-            metadata=_jsonb(r["metadata"]) or {},
-            total_tokens=r["total_tokens"],
-            total_cost_usd=float(r["total_cost_usd"]),
-            model_used=r["model_used"],
-            created_at=r["created_at"],
-        )
-        for r in rows
-    ]
+    traces = [TraceResponse(**_trace_fields(r)) for r in rows]
 
     next_cursor = encode_cursor(rows[-1]["started_at"], rows[-1]["id"]) if more else None
     return TraceListResponse(traces=traces, total=total, next_cursor=next_cursor)
@@ -385,14 +434,17 @@ async def list_traces(
 @router.delete("/traces/{trace_id}", status_code=204, response_model=None)
 @soft_endpoint
 async def remove_trace(
-    trace_id: UUID, request: Request, _scope: str = Depends(require_admin)
+    trace_id: UUID, request: Request, ctx: AuthContext = Depends(require_admin)
 ) -> Response:
     db, redis = _deps(request)
     span_ids = [
-        r["id"] for r in await db.fetch("SELECT id FROM spans WHERE trace_id=$1", trace_id)
+        r["id"]
+        for r in await db.fetch(
+            "SELECT id FROM spans WHERE trace_id=$1 AND tenant_id=$2", trace_id, ctx.tenant_id
+        )
     ]
     try:
-        deleted = await delete_trace(db, _blob(request), trace_id)
+        deleted = await delete_trace(db, _blob(request), trace_id, ctx.tenant_id)
     except (PayloadUnavailable, httpx.HTTPError) as exc:
         log.warning("delete trace=%s failed: %s", trace_id, exc)
         return error_response(
@@ -404,8 +456,25 @@ async def remove_trace(
         return error_response(404, "TRACE_NOT_FOUND", "trace not found")
     for sid in span_ids:
         await redis.delete(f"blob:{sid}")
-        await redis.delete(f"attribution:{sid}")
+        await redis.delete(attribution_key(ctx.tenant_id, sid))
     return Response(status_code=204)
+
+
+async def load_trace(request: Request, trace_id: UUID, ctx: AuthContext) -> TraceDetail | None:
+    """A trace with its spans, or None when the caller's tenant has no such trace."""
+    db, redis = _deps(request)
+    row = await db.fetchrow(
+        """SELECT id,agent_name,status,started_at,ended_at,
+           metadata,total_tokens,total_cost_usd,model_used,created_at
+           FROM traces WHERE id=$1 AND tenant_id=$2""",
+        trace_id,
+        ctx.tenant_id,
+    )
+    if not row:
+        return None
+    return TraceDetail(
+        **_trace_fields(row), spans=await load_spans(db, redis, _blob(request), trace_id)
+    )
 
 
 @router.get("/traces/{trace_id}", response_model=None)
@@ -414,72 +483,11 @@ async def get_trace(
     trace_id: UUID,
     request: Request,
     if_none_match: str | None = Header(None),
-    _scope: str = Depends(require_admin),
-) -> TraceDetail | Response | JSONResponse:
-    db, redis = _deps(request)
-    row = await db.fetchrow(
-        """SELECT id,agent_name,status,started_at,ended_at,
-           metadata,total_tokens,total_cost_usd,model_used,created_at
-           FROM traces WHERE id=$1""",
-        trace_id,
-    )
-    if not row:
+    ctx: AuthContext = Depends(require_admin),
+) -> Response:
+    result = await load_trace(request, trace_id, ctx)
+    if result is None:
         return error_response(404, "TRACE_NOT_FOUND", "trace not found")
-
-    span_rows = await db.fetch(
-        """SELECT id,trace_id,parent_span_id,name,span_type,started_at,ended_at,
-           input_data,output_data,tokens_used,model,metadata,
-           payload_url,payload_inline
-           FROM spans WHERE trace_id=$1 ORDER BY started_at""",
-        trace_id,
-    )
-
-    blob = _blob(request)
-    hydrated = await asyncio.gather(
-        *(
-            _hydrate_span_payload(
-                blob,
-                redis,
-                s["id"],
-                s["payload_url"],
-                s["payload_inline"],
-                s["input_data"],
-                s["output_data"],
-            )
-            for s in span_rows
-        )
-    )
-    spans = [
-        SpanResponse(
-            id=s["id"],
-            trace_id=s["trace_id"],
-            parent_span_id=s["parent_span_id"],
-            name=s["name"],
-            span_type=s["span_type"],
-            started_at=s["started_at"],
-            ended_at=s["ended_at"],
-            input_data=in_d,
-            output_data=out_d,
-            tokens_used=s["tokens_used"],
-            model=s["model"],
-            metadata=_jsonb(s["metadata"]) or {},
-        )
-        for s, (in_d, out_d) in zip(span_rows, hydrated)
-    ]
-
-    result = TraceDetail(
-        id=row["id"],
-        agent_name=row["agent_name"],
-        status=row["status"],
-        started_at=row["started_at"],
-        ended_at=row["ended_at"],
-        metadata=_jsonb(row["metadata"]) or {},
-        total_tokens=row["total_tokens"],
-        total_cost_usd=float(row["total_cost_usd"]),
-        model_used=row["model_used"],
-        created_at=row["created_at"],
-        spans=spans,
-    )
 
     body = orjson.dumps(result.model_dump(mode="json"))
     etag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
@@ -492,63 +500,26 @@ async def get_trace(
 @router.get("/traces/{trace_id}/spans", response_model=None)
 @soft_endpoint
 async def list_spans(
-    trace_id: UUID, request: Request, _scope: str = Depends(require_admin)
+    trace_id: UUID, request: Request, ctx: AuthContext = Depends(require_admin)
 ) -> list[SpanResponse] | JSONResponse:
-    db, _ = _deps(request)
-    if not await db.fetchval("SELECT 1 FROM traces WHERE id=$1", trace_id):
+    db, redis = _deps(request)
+    if not await db.fetchval(
+        "SELECT 1 FROM traces WHERE id=$1 AND tenant_id=$2", trace_id, ctx.tenant_id
+    ):
         return error_response(404, "TRACE_NOT_FOUND", "trace not found")
 
-    rows = await db.fetch(
-        """SELECT id,trace_id,parent_span_id,name,span_type,started_at,ended_at,
-           input_data,output_data,tokens_used,model,metadata,
-           payload_url,payload_inline
-           FROM spans WHERE trace_id=$1 ORDER BY started_at""",
-        trace_id,
-    )
-
-    _, redis = _deps(request)
-    blob = _blob(request)
-    hydrated = await asyncio.gather(
-        *(
-            _hydrate_span_payload(
-                blob,
-                redis,
-                s["id"],
-                s["payload_url"],
-                s["payload_inline"],
-                s["input_data"],
-                s["output_data"],
-            )
-            for s in rows
-        )
-    )
-    return [
-        SpanResponse(
-            id=s["id"],
-            trace_id=s["trace_id"],
-            parent_span_id=s["parent_span_id"],
-            name=s["name"],
-            span_type=s["span_type"],
-            started_at=s["started_at"],
-            ended_at=s["ended_at"],
-            input_data=in_d,
-            output_data=out_d,
-            tokens_used=s["tokens_used"],
-            model=s["model"],
-            metadata=_jsonb(s["metadata"]) or {},
-        )
-        for s, (in_d, out_d) in zip(rows, hydrated)
-    ]
+    return await load_spans(db, redis, _blob(request), trace_id)
 
 
 class ConnectionManager:
-    __slots__ = ("_conns", "_subscriber_task", "_ip_counts", "_ips")
+    __slots__ = ("_conns", "_subscriber_task", "_ip_counts", "_ips", "_tenants")
 
     def __init__(self) -> None:
         self._conns: list[WebSocket] = []
         self._subscriber_task: asyncio.Task | None = None
         self._ip_counts: dict[str, int] = {}
         self._ips: dict[WebSocket, str] = {}
+        self._tenants: dict[WebSocket, str] = {}
 
     @property
     def total(self) -> int:
@@ -557,8 +528,11 @@ class ConnectionManager:
     def ip_count(self, ip: str) -> int:
         return self._ip_counts.get(ip, 0)
 
-    async def connect(self, ws: WebSocket, client_ip: str) -> None:
+    async def connect(
+        self, ws: WebSocket, client_ip: str, tenant_id: str = DEFAULT_TENANT
+    ) -> None:
         await ws.accept()
+        self._tenants[ws] = tenant_id
         self._conns.append(ws)
         self._ips[ws] = client_ip
         self._ip_counts[client_ip] = self._ip_counts.get(client_ip, 0) + 1
@@ -568,6 +542,7 @@ class ConnectionManager:
         if ws in self._conns:
             self._conns.remove(ws)
             self._ips.pop(ws, None)
+            self._tenants.pop(ws, None)
             cnt = self._ip_counts.get(client_ip, 1) - 1
             if cnt <= 0:
                 self._ip_counts.pop(client_ip, None)
@@ -576,8 +551,13 @@ class ConnectionManager:
             log.info("ws client disconnected, ip=%s total=%d", client_ip, len(self._conns))
 
     async def broadcast(self, data: dict) -> None:
+        """Send an event to its tenant. One that names no tenant goes to nobody."""
+        body = data.get("data")
+        tenant_id = body.get("tenant_id") if isinstance(body, dict) else None
         dead = []
         for ws in list(self._conns):
+            if tenant_id is None or self._tenants.get(ws) != tenant_id:
+                continue
             try:
                 await ws.send_json(data)
             except Exception:
@@ -646,8 +626,6 @@ async def notify(redis: RedisClient, channel: str, data: dict) -> None:
 
 @router.websocket("/ws/traces")
 async def ws_trace_stream(ws: WebSocket) -> None:
-    from dexora.server.core.auth import hash_api_key
-
     token = ws.query_params.get("token")
     if not token:
         await ws.accept()
@@ -655,12 +633,8 @@ async def ws_trace_stream(ws: WebSocket) -> None:
         return
 
     db: DatabasePool = ws.app.state.db
-    key_hash = hash_api_key(token)
-    row = await db.fetchrow(
-        "SELECT id FROM api_keys WHERE key_hash=$1 AND revoked_at IS NULL AND scope='admin'",
-        key_hash,
-    )
-    if not row:
+    ctx = await authenticate(db, token)
+    if ctx is None or ctx.scope != "admin":
         await ws.accept()
         await ws.close(code=4001, reason="invalid or non-admin token")
         return
@@ -679,19 +653,16 @@ async def ws_trace_stream(ws: WebSocket) -> None:
     redis = ws.app.state.redis
     if redis.enabled:
         await ws_manager.start_subscriber(redis)
-    await ws_manager.connect(ws, client_ip)
+    await ws_manager.connect(ws, client_ip, ctx.tenant_id)
     try:
         while True:
             msg = await asyncio.wait_for(ws.receive_text(), timeout=settings.ws_ping_interval * 2)
             if msg == "ping":
+                # A key can be revoked while its connection is open.
+                if await authenticate(db, token) != ctx:
+                    await ws.close(code=4001, reason="key was revoked")
+                    return
                 await ws.send_text("pong")
-            elif msg.startswith("{"):
-                try:
-                    cmd = orjson.loads(msg)
-                    if "subscribe" in cmd:
-                        log.debug("ws subscribe filter from %s: %s", client_ip, cmd["subscribe"])
-                except Exception:
-                    pass
     except (TimeoutError, WebSocketDisconnect):
         pass
     finally:

@@ -7,6 +7,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from dexora.server.core.config import settings
+from dexora.server.models.trace import AGENT_NAME_PATTERN
+
 
 class DriftBaseline(BaseModel):
     id: UUID
@@ -35,5 +38,5 @@ class DriftStatus(BaseModel):
 
 
 class BaselineRequest(BaseModel):
-    agent_name: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_\-. ]+$")
-    min_samples: int = Field(default=50, ge=10, le=10000)
+    agent_name: str = Field(min_length=1, max_length=128, pattern=AGENT_NAME_PATTERN)
+    min_samples: int = Field(default_factory=lambda: settings.drift_min_samples, ge=10, le=10000)

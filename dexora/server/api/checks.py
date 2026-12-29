@@ -14,19 +14,21 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from dexora.sdk.scrubber import PIIScrubber
 from dexora.server.checks import (
     CHECK_TIMEOUT_SECONDS,
     PayloadUnavailable,
     judge_ready,
     load_rag,
-    loads,
     wake_workers,
 )
-from dexora.server.core.auth import require_admin, require_ingest
+from dexora.server.core.auth import AuthContext, require_admin, require_ingest
 from dexora.server.core.errors import error_response, soft_endpoint
+from dexora.server.core.jsonsafe import loads
 
 log = logging.getLogger(__name__)
 router = APIRouter()
+_scrubber = PIIScrubber()
 
 COLUMNS = """c.trace_id, t.agent_name, c.status, c.verdict, c.faithfulness, c.claims, c.question,
     c.answer, c.error, c.judge_model, c.attempts, c.created_at, c.completed_at"""
@@ -60,19 +62,23 @@ async def list_checks(
     agent_name: str | None = None,
     limit: int = Query(50, ge=1, le=200),
     cursor: str | None = None,
-    _scope: str = Depends(require_admin),
+    ctx: AuthContext = Depends(require_admin),
 ) -> dict | JSONResponse:
     db = request.app.state.db
-    params: list[Any] = []
+    params: list[Any] = [ctx.tenant_id]
 
     def bind(value: Any) -> str:
         params.append(value)
         return f"${len(params)}"
 
-    agent = f"t.agent_name = {bind(agent_name)}" if agent_name else "TRUE"
+    conds = ["c.tenant_id = $1"]
+    source = "hallucination_checks c"
+    if agent_name:
+        conds.append(f"t.agent_name = {bind(agent_name)}")
+        source += " JOIN traces t ON t.id = c.trace_id"
     count_rows = await db.fetch(
-        f"""SELECT c.status, c.verdict, COUNT(*) AS n FROM hallucination_checks c
-            JOIN traces t ON t.id = c.trace_id WHERE {agent} GROUP BY 1, 2""",
+        f"""SELECT c.status, c.verdict, COUNT(*) AS n FROM {source}
+            WHERE {" AND ".join(conds)} GROUP BY 1, 2""",
         *params,
     )
     counts = dict.fromkeys((*VERDICTS, "pending", "error", "skipped"), 0)
@@ -80,7 +86,6 @@ async def list_checks(
         key = r["verdict"] or ("pending" if r["status"] == "running" else r["status"])
         counts[key] += r["n"]
 
-    conds = [agent]
     if verdict:
         conds.append(f"c.verdict = {bind(verdict)}")
     if status:
@@ -108,12 +113,13 @@ async def list_checks(
     }
 
 
-async def _full_check(request: Request, trace_id: UUID) -> dict | None:
+async def _full_check(request: Request, trace_id: UUID, ctx: AuthContext) -> dict | None:
     db = request.app.state.db
     row = await db.fetchrow(
         f"""SELECT {COLUMNS} FROM hallucination_checks c JOIN traces t ON t.id = c.trace_id
-            WHERE c.trace_id = $1""",
+            WHERE c.trace_id = $1 AND c.tenant_id = $2""",
         trace_id,
+        ctx.tenant_id,
     )
     if row is None:
         return None
@@ -132,31 +138,33 @@ async def _full_check(request: Request, trace_id: UUID) -> dict | None:
 @router.get("/traces/{trace_id}/check", response_model=None)
 @soft_endpoint
 async def get_check(
-    trace_id: UUID, request: Request, _scope: str = Depends(require_admin)
+    trace_id: UUID, request: Request, ctx: AuthContext = Depends(require_admin)
 ) -> dict | JSONResponse:
-    check = await _full_check(request, trace_id)
+    check = await _full_check(request, trace_id, ctx)
     return check or error_response(404, "CHECK_NOT_FOUND", "this trace has no check")
 
 
 @router.post("/traces/{trace_id}/check", status_code=202, response_model=None)
 @soft_endpoint
 async def queue_check(
-    trace_id: UUID, request: Request, _scope: str = Depends(require_admin)
+    trace_id: UUID, request: Request, ctx: AuthContext = Depends(require_admin)
 ) -> dict | JSONResponse:
     if not judge_ready():
         return error_response(409, "JUDGE_DISABLED", JUDGE_DISABLED)
     # A check that is already running keeps running; its result is what was asked for.
     await request.app.state.db.execute(
-        """INSERT INTO hallucination_checks (trace_id) SELECT id FROM traces WHERE id = $1
+        """INSERT INTO hallucination_checks (trace_id, tenant_id)
+           SELECT id, tenant_id FROM traces WHERE id = $1 AND tenant_id = $2
            ON CONFLICT (trace_id) DO UPDATE SET
              status='pending', verdict=NULL, faithfulness=NULL, claims='[]', error=NULL,
              judge_model=NULL, attempts=0, next_attempt_at=now(), completed_at=NULL,
              alert_status=NULL, alert_next_at=NULL
            WHERE hallucination_checks.status <> 'running'""",
         trace_id,
+        ctx.tenant_id,
     )
     wake_workers()
-    check = await _full_check(request, trace_id)
+    check = await _full_check(request, trace_id, ctx)
     return check or error_response(404, "TRACE_NOT_FOUND", "trace not found")
 
 
@@ -175,17 +183,17 @@ class CheckRequest(BaseModel):
 @router.post("/check", response_model=None)
 @soft_endpoint
 async def check_now(
-    payload: CheckRequest, request: Request, _scope: str = Depends(require_ingest)
+    payload: CheckRequest, request: Request, _ctx: AuthContext = Depends(require_ingest)
 ) -> dict | Response:
     from dexora.server.engines.faithfulness import JudgeError, check_faithfulness
 
     if not judge_ready():
         return error_response(409, "JUDGE_DISABLED", JUDGE_DISABLED)
     try:
+        # The judge is an outside service, so it gets what a stored trace would hold.
+        safe = await asyncio.to_thread(_scrubber.scrub_dict, payload.model_dump())
         async with asyncio.timeout(CHECK_TIMEOUT_SECONDS):
-            result = await check_faithfulness(
-                payload.question, payload.answer, [d.model_dump() for d in payload.documents]
-            )
+            result = await check_faithfulness(safe["question"], safe["answer"], safe["documents"])
     except TimeoutError:
         return error_response(502, "JUDGE_FAILED", "judge timed out", {"retryable": True})
     except JudgeError as exc:

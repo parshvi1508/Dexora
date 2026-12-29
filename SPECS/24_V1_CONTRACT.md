@@ -4,7 +4,7 @@ Promise: self-host Dexora, add one handler, see which claims in a RAG answer the
 This file is the interface between SDK, server, detector and UI. Where it disagrees with SPEC 22, this file wins for v1.
 
 ## Out of scope for v1
-Hosted multi-tenancy, drift, model router, Kaggle attention, R2 as a default, CI gate action, OTEL ingest. Existing code stays, hidden from the main UI and off by default.
+User accounts and hosted signup, drift, model router, Kaggle attention, R2 as a default, CI gate action. Tenant isolation by API key and the OTel bridge are in (ADR-067, ADR-064). Existing code stays, hidden from the main UI and off by default.
 
 ## 1. SDK to server: span payloads
 Values are JSON (strings, numbers, lists, objects), not `repr()` output, whenever the value is JSON-able.

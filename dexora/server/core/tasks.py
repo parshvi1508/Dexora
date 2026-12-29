@@ -9,14 +9,19 @@ import uuid
 from collections.abc import Callable, Coroutine
 from typing import Any
 
+from dexora.server.core.config import settings
+
 log = logging.getLogger(__name__)
+
+MAX_TASK_RECORDS = 1000
 
 
 class TaskRunner:
-    __slots__ = ("_tasks",)
+    __slots__ = ("_tasks", "slots")
 
     def __init__(self) -> None:
         self._tasks: dict[str, dict] = {}
+        self.slots = asyncio.Semaphore(settings.pipeline_max_concurrent)
 
     @property
     def active_count(self) -> int:
@@ -43,6 +48,10 @@ class TaskRunner:
 
         rec["handle"] = asyncio.create_task(_run())
         self._tasks[tid] = rec
+        if len(self._tasks) > MAX_TASK_RECORDS:  # forget the oldest finished ones
+            done = [t for t, r in self._tasks.items() if r["status"] != "running"]
+            for old in done[: MAX_TASK_RECORDS // 2]:
+                del self._tasks[old]
         log.debug("task submitted: id=%s name=%s", tid, name)
         return tid
 

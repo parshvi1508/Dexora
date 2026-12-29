@@ -8,7 +8,7 @@
 |---|---|---|
 | Container from `Dockerfile` | yes | Applies database migrations, then serves the API and UI on `PORT` (7860 if unset) |
 | PostgreSQL 16 | yes | `DATABASE_URL`. A Neon connection string works as copied |
-| Redis | no | `REDIS_URL`. Set it to an empty value to run without. Only the cache is lost with a single instance |
+| Redis | no | `REDIS_URL`. Set it to an empty value to run without. With a single instance you lose the cache, and automatic attribution (off by default) no longer survives a restart |
 | HTTPS | yes | Keys are sent with every request |
 
 `GET /api/v1/health` queries the database: 200 when it is up, 503 when it is down. The body also reports Redis. `GET /api/v1/live` only says that the process runs. Point frequent probes at `/live`, because each query keeps a serverless database awake.

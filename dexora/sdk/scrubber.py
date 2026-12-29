@@ -33,6 +33,31 @@ DEFAULT_PATTERNS: list[str] = [
     r"\b(?:[3-6]\d{3}|2[2-7]\d{2})[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b",
 ]
 
+# Text that a default pattern cannot match without, casefolded; "0" stands for any digit. Looking
+# for it first is much cheaper than running the pattern.
+_NEEDLES: list[tuple[str, ...]] = [
+    ("@",),
+    ("0",),
+    ("0",),
+    ("+",),
+    ("0",),
+    ("0",),
+    ("eyj",),
+    ("bearer",),
+    ("akia", "asia"),
+    ("-----begin",),
+    ("://",),
+    ("sk-",),
+    ("gsk_", "dxr_"),
+    ("ghp_",),
+    ("aiza",),
+    ("password", "key"),
+    ("secret", "token"),
+    ("secret", "token"),
+    ("0",),
+]
+_DIGIT = re.compile(r"\d")
+
 DEFAULT_REPLACEMENT = "[REDACTED]"
 
 # A value stored under a key that ends like this is a credential whatever it looks like:
@@ -55,13 +80,18 @@ class PIIScrubber:
         replacement: str = DEFAULT_REPLACEMENT,
     ) -> None:
         raw = patterns if patterns is not None else DEFAULT_PATTERNS
-        self._patterns = [re.compile(p) for p in raw]
+        needles = _NEEDLES if patterns is None else [("",)] * len(raw)
+        self._patterns = [(re.compile(p), n) for p, n in zip(raw, needles, strict=True)]
         self._replacement = replacement
         self._keys = patterns is None
 
     def scrub_text(self, text: str) -> str:
-        for pat in self._patterns:
-            text = pat.sub(lambda _: self._replacement, text)
+        folded = text.casefold()
+        if _DIGIT.search(text):
+            folded += "0"
+        for pat, needles in self._patterns:
+            if any(n in folded for n in needles):
+                text = pat.sub(lambda _: self._replacement, text)
         return text
 
     def scrub_dict(self, data: dict[str, Any]) -> dict[str, Any]:

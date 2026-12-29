@@ -1,5 +1,10 @@
 # 21 — Security, Privacy, Multi-Tenancy
 
+## Status
+Built, in a simpler form than planned below: a `tenant_id` column instead of a `projects` table (migration 008, ADR-067), SHA-256 of 256-bit random keys instead of bcrypt, and isolation of every endpoint, cache key and live event. Another tenant's data answers 404, not 403, so ids do not leak.
+
+Not built: user accounts and logins, chat sessions, per-tenant redaction and retention, audit log, prompt-injection score, NER.
+
 ## Role
 Security engineer turning Dexora from "one admin key sees everything" into something a 10-person startup can actually install without a compliance team saying no.
 

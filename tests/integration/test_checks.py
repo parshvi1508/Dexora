@@ -118,7 +118,15 @@ async def test_ingest_to_result(client: AsyncClient, judge, step) -> None:
     assert done["documents"] == [DOC]
     assert done["claims"][0]["reason"] == "document says 5 days"
     assert step.events == [
-        ("check:ready", {"trace_id": tid, "verdict": "unsupported", "faithfulness": 0.0})
+        (
+            "check:ready",
+            {
+                "trace_id": tid,
+                "tenant_id": "default",
+                "verdict": "unsupported",
+                "faithfulness": 0.0,
+            },
+        )
     ]
     assert await step() is False
 
