@@ -1,6 +1,6 @@
 # Deployment
 
-**No hosting provider has been tested yet.** The steps below follow from the config files in this repository. Expect to adjust them, and check each step.
+**Tested on Render with Neon** on 30 December 2026: keys, traces, live updates, checks with a Groq judge and deletion. Other hosts are untested. The first request after a sleep can get a 502 from Render; try again after a minute.
 
 ## What it needs
 
