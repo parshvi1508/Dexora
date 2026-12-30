@@ -53,6 +53,7 @@ async function request(path, { acceptStatus, mayBeForbidden, ...opts } = {}) {
     const err = new Error(String(body?.error?.message || detail || `HTTP ${res.status}`));
     err.status = res.status;
     err.code = body?.error?.code;
+    err.detail = body?.error?.detail;
     // Ignore a late refusal of a key that has since been replaced.
     const refused = res.status === 401 || (res.status === 403 && !mayBeForbidden);
     if (refused && keyUsed === apiKey) authHandler(res.status);
@@ -84,20 +85,33 @@ export const runCheck = (traceId) => request(`/traces/${id(traceId)}/check`, { m
 /** Checks an answer right away. The server stores nothing. */
 export const checkNow = (body) => request('/check', { method: 'POST', body: JSON.stringify(body) });
 
-export const listTraces = ({ cursor, limit = 20, agentName } = {}) =>
-  request(`/traces${query({ cursor, limit, agent_name: agentName })}`);
+export const listTraces = ({ cursor, limit = 20, agentName, status } = {}) =>
+  request(`/traces${query({ cursor, limit, agent_name: agentName, status })}`);
 export const getTrace = (traceId) => request(`/traces/${id(traceId)}`);
 export const getReplay = (traceId) => request(`/traces/${id(traceId)}/replay`);
 export const deleteTrace = (traceId) => request(`/traces/${id(traceId)}`, { method: 'DELETE' });
 
 export const getAttribution = (spanId) => request(`/spans/${id(spanId)}/attribution`);
-export const triggerAttribution = (spanId, method = 'perturbation') =>
-  request('/attribution/compute', { method: 'POST', body: JSON.stringify({ span_id: spanId, method }) });
-export const getCounterfactual = (spanId, segmentIndex) =>
+export const triggerAttribution = (spanId) =>
+  request('/attribution/compute', { method: 'POST', body: JSON.stringify({ span_id: spanId }) });
+export const getCounterfactual = (spanId, parts) =>
   request('/attribution/counterfactual', {
     method: 'POST',
-    body: JSON.stringify({ span_id: spanId, remove_segment_index: segmentIndex }),
+    body: JSON.stringify({ span_id: spanId, remove_parts: parts }),
   });
+
+export const getRouting = (traceId) => request(`/traces/${id(traceId)}/routing`);
+export const tryModel = (spanId, model) =>
+  request(`/spans/${id(spanId)}/try-model`, { method: 'POST', body: JSON.stringify({ model }) });
+
+export const listKeys = () => request('/keys');
+export const createKey = (body) => request('/keys', { method: 'POST', body: JSON.stringify(body), mayBeForbidden: true });
+export const revokeKey = (keyId) => request(`/keys/${id(keyId)}`, { method: 'DELETE' });
+
+export const listAgents = () => request('/drift');
+export const getDrift = (agentName) => request(`/drift/${id(agentName)}`);
+export const setBaseline = (agentName) =>
+  request('/drift/baseline', { method: 'POST', body: JSON.stringify({ agent_name: agentName }) });
 
 // ── WebSocket ──
 const WS_PING_INTERVAL = 30000;

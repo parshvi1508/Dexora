@@ -11,14 +11,6 @@ from dexora.server.core.config import settings
 from dexora.server.models.trace import AGENT_NAME_PATTERN
 
 
-class DriftBaseline(BaseModel):
-    id: UUID
-    agent_name: str
-    attribution_distribution: dict
-    computed_at: datetime
-    sample_count: int
-
-
 class DriftAlert(BaseModel):
     id: UUID
     agent_name: str
@@ -32,7 +24,10 @@ class DriftAlert(BaseModel):
 class DriftStatus(BaseModel):
     agent_name: str
     has_baseline: bool
-    baseline: DriftBaseline | None = None
+    baseline_at: datetime | None = None
+    baseline_runs: int = 0
+    threshold: float
+    signals: list[dict] = []
     active_alerts: list[DriftAlert] = []
     is_drifting: bool = False
 

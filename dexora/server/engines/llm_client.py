@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from abc import ABC, abstractmethod
 
 import httpx
@@ -22,6 +23,16 @@ log = logging.getLogger(__name__)
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 MAX_RETRIES = 3
 BASE_BACKOFF = 1.0
+CHAT_RETRIES = 8
+MAX_WAIT = 60.0  # a longer rate limit is reported instead of waited for
+
+
+class ChatError(Exception):
+    """A chat call failed. `fatal` means that repeating it cannot help."""
+
+    def __init__(self, message: str, fatal: bool = False) -> None:
+        super().__init__(message)
+        self.fatal = fatal
 
 
 class BaseLLMClient(ABC):
@@ -37,21 +48,77 @@ class BaseLLMClient(ABC):
 
 
 class GroqClient(BaseLLMClient):
-    __slots__ = ("_client", "_url", "_model", "_max_tokens", "_headers")
+    __slots__ = ("_client", "_url", "_model", "_max_tokens", "_headers", "_resume_at")
 
     def __init__(self) -> None:
         self._url = settings.xai_llm_api_url
+        self._resume_at = 0.0
         self._model = settings.xai_llm_model
         self._max_tokens = settings.xai_llm_max_tokens
-        self._headers = {
-            "Authorization": f"Bearer {settings.xai_llm_api_key}",
-            "Content-Type": "application/json",
-        }
+        self._headers = {"Content-Type": "application/json"}
+        if settings.xai_llm_api_key:
+            self._headers["Authorization"] = f"Bearer {settings.xai_llm_api_key}"
         self._client = httpx.AsyncClient(timeout=settings.xai_timeout_seconds)
 
     @property
     def available(self) -> bool:
         return bool(settings.xai_llm_api_key)
+
+    @property
+    def configured(self) -> bool:
+        """A local OpenAI-compatible server needs no key; the default host does."""
+        host = httpx.URL(self._url).host if self._url else ""
+        return self.available or bool(host) and host != "api.groq.com"
+
+    async def chat(
+        self, model: str, messages: list[dict], tools: list[dict], params: dict
+    ) -> dict:
+        """The message a model answers with. Raises ChatError."""
+        payload = {"temperature": 0.0, **params, "model": model, "messages": messages}
+        if tools:
+            payload["tools"] = tools
+        else:
+            payload.pop("tool_choice", None)
+            payload.pop("parallel_tool_calls", None)
+        problem = "no answer"
+        for attempt in range(CHAT_RETRIES):
+            wait = BASE_BACKOFF * 2**attempt
+            # After a rate limit every call waits, or the others would use up their retries.
+            while (pause := self._resume_at - time.monotonic()) > 0:
+                await asyncio.sleep(pause)
+            try:
+                resp = await self._client.post(self._url, headers=self._headers, json=payload)
+            except httpx.TransportError as exc:
+                problem = f"{type(exc).__name__} from the model endpoint"
+            else:
+                if resp.status_code == 200:
+                    try:
+                        return orjson.loads(resp.content)["choices"][0]["message"]
+                    except (orjson.JSONDecodeError, LookupError, TypeError):
+                        raise ChatError("the model endpoint sent an unreadable answer") from None
+                problem = f"HTTP {resp.status_code} from the model endpoint"
+                if resp.status_code not in RETRYABLE_STATUS:
+                    code, text = _error(resp)
+                    if resp.status_code == 404 or "model" in code:
+                        raise ChatError(
+                            f"The model endpoint does not serve {model!r}, the model of this "
+                            f"step. Set XAI_LLM_API_URL to one that does. ({text})",
+                            fatal=True,
+                        )
+                    # A model can fail to write a valid tool call once and succeed the next time.
+                    raise ChatError(f"{problem}: {text}", fatal=code != "tool_use_failed")
+                try:
+                    wait = max(wait, float(resp.headers.get("retry-after", 0)))
+                except ValueError:
+                    pass
+            if wait > MAX_WAIT:
+                raise ChatError(
+                    f"The model endpoint is rate limited for another {wait:.0f} seconds.",
+                    fatal=True,
+                )
+            if attempt < CHAT_RETRIES - 1:
+                self._resume_at = max(self._resume_at, time.monotonic() + wait)
+        raise ChatError(problem)
 
     async def generate(self, prompt: str) -> str:
         payload = {
@@ -80,6 +147,14 @@ class GroqClient(BaseLLMClient):
 
     async def close(self) -> None:
         await self._client.aclose()
+
+
+def _error(resp: httpx.Response) -> tuple[str, str]:
+    try:
+        error = orjson.loads(resp.content)["error"]
+        return str(error.get("code") or ""), str(error.get("message") or "")[:300]
+    except (orjson.JSONDecodeError, LookupError, TypeError, AttributeError):
+        return "", "no reason given"
 
 
 class FallbackClient(BaseLLMClient):

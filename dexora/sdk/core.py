@@ -194,8 +194,12 @@ class DexoraClient:
         answer: Any,
         model: str | None = None,
         metadata: dict[str, Any] | None = None,
+        messages: list[Any] | None = None,
     ) -> str:
-        """Record one RAG answer without any framework. Returns the trace id."""
+        """Record one RAG answer without any framework. Returns the trace id.
+
+        `messages` is the chat prompt that was sent. "Why?" needs it, and `model`.
+        """
         tid = self.start_trace()
         try:
             text = pl.extract_text(answer)
@@ -211,13 +215,16 @@ class DexoraClient:
                 )
                 if span_type == "llm_call":
                     span.model = model
+                    if not messages:
+                        span.metadata["prompt_recorded"] = False
                 span.record("input_data", inputs)
                 span.record("output_data", outputs)
                 self._add_span(tid, span)
 
             docs = pl.to_documents(documents)
             child("retrieval", "retrieval", {"query": question}, {"documents": docs})
-            child("llm", "llm_call", {"prompts": [question]}, {"response": answer})
+            prompt = pl.chat_request(messages, {}) if messages else {"prompts": [question]}
+            child("llm", "llm_call", prompt, {"response": answer})
             self._add_span(tid, root)
             extra = metadata if isinstance(metadata, dict) else {}
             self.set_trace_metadata(tid, **{str(k): v for k, v in extra.items()})
@@ -282,9 +289,12 @@ def log_rag(
     answer: Any,
     model: str | None = None,
     metadata: dict[str, Any] | None = None,
+    messages: list[Any] | None = None,
 ) -> str:
     """`DexoraClient.log_rag` on the default client."""
-    return get_client().log_rag(question, documents, answer, model=model, metadata=metadata)
+    return get_client().log_rag(
+        question, documents, answer, model=model, metadata=metadata, messages=messages
+    )
 
 
 class SpanScope:
@@ -353,6 +363,22 @@ class SpanScope:
             log.debug("dexora span finalization failed", exc_info=True)
 
 
+def _arguments(func: Callable[..., Any], args: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Arguments by name. Those the function takes as **kwargs are included."""
+    signature = inspect.signature(func)
+    named = dict(signature.bind(*args, **kwargs).arguments)
+    for p in signature.parameters.values():
+        if p.kind is p.VAR_KEYWORD:
+            named.update(named.pop(p.name, {}))
+    return named
+
+
+def _with_system(named: dict[str, Any]) -> list[Any]:
+    """Anthropic takes the system prompt as its own argument."""
+    system, messages = named.get("system"), list(named["messages"])
+    return [{"role": "system", "content": system}, *messages] if system else messages
+
+
 def _call_input(span_type: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
     data: dict[str, Any] = {"args": args, "kwargs": kwargs}
     if span_type == "retrieval":
@@ -366,9 +392,9 @@ def _call_output(span_type: str, result: Any) -> dict[str, Any]:
     if span_type == "retrieval":
         return {"documents": pl.to_documents(result)}
     if span_type == "llm_call":
-        text = pl.extract_text(result)
-        if text is not None:
-            return {"result": result, "response": text}
+        text, calls = pl.extract_text(result), pl.tool_calls(result)
+        found = {"response": text, "tool_calls": calls or None}
+        return {"result": result, **{k: v for k, v in found.items() if v is not None}}
     return {"result": result}
 
 
@@ -408,11 +434,35 @@ def instrument(
 
     def begin(args: tuple[Any, ...], kwargs: dict[str, Any]) -> SpanScope:
         scope = SpanScope(name, span_type, client)
+        named = chat_arguments(args, kwargs)
+        if named and scope.span and isinstance(named.get("model"), str):
+            scope.span.model = named["model"]
         if capture_input:
-            scope.record("input_data", lambda: _call_input(span_type, args, kwargs))
+            scope.record(
+                "input_data",
+                lambda: (
+                    pl.chat_request(_with_system(named), named)
+                    if named
+                    else _call_input(span_type, args, kwargs)
+                ),
+            )
         return scope
 
+    def chat_arguments(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any] | None:
+        """Arguments of a model call that takes `messages`, so that it can be replayed."""
+        if span_type != "llm_call":
+            return None
+        try:
+            named = _arguments(func, args, kwargs)
+        except (TypeError, ValueError):
+            return None
+        return named if isinstance(named.get("messages"), (list, tuple)) else None
+
     def end(scope: SpanScope, result: Any) -> None:
+        if span_type == "llm_call" and scope.span:
+            model, tokens = pl.response_info(result)
+            scope.span.model = scope.span.model or model
+            scope.span.tokens_used = scope.span.tokens_used or tokens
         if capture_output:
             scope.record("output_data", lambda: _call_output(span_type, result))
         scope.finish()

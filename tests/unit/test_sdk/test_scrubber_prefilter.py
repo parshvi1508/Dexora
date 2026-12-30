@@ -14,7 +14,7 @@ PIECES = [
     "postgres://user:pw@host/db", "sk-abcdefghij0123456789", "gsk_abcdefghij0123456789",
     "dxr_abcdefghij0123456789", "ghp_" + "a1" * 18, "AIza" + "b" * 35, "PassWord = x",
     "api_KEY: y", "Access_Key=z", "SECRET=abc", "ToKen: abcdefg1", "\u017fecret=x", "to\u212aen=x",
-    "4111 1111 1111 1111", "2019 2020 2021 2022", "\u0663\u0664\u0665-123-4567", "plain words",
+    "4111 1111 1111 1111", "ABCDE1234F", "2345 6789 0123", "Aadhaar no: 234567890123", "ravi@okhdfcbank", "2019 2020 2021 2022", "\u0663\u0664\u0665-123-4567", "plain words",
     "the token is small", "\u00df\u0130\u0131", "@", "0", "\n", " ",
 ]  # fmt: skip
 

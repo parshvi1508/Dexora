@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import time
 import unicodedata
 from datetime import UTC, datetime
 from typing import Any
@@ -48,6 +49,7 @@ from dexora.server.core.errors import error_response, soft_endpoint
 from dexora.server.core.jsonsafe import loads
 from dexora.server.core.redis import RedisClient, attribution_key
 from dexora.server.core.selfmetrics import record_ingest
+from dexora.server.engines.drift import check_drift
 from dexora.server.models.trace import (
     SpanCreate,
     SpanResponse,
@@ -62,6 +64,7 @@ from dexora.server.pipeline import dispatch_trace
 
 _scrubber = PIIScrubber()
 SCRUB_INLINE_BYTES = 20_000
+DRIFT_EVERY_SECONDS = 60
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -366,6 +369,8 @@ async def ingest_trace(
     if settings.auto_attribution_enabled:
         await dispatch_trace(db, redis, _blob(request), request.app.state.task_runner, event)
     record_ingest(len(payload.spans))
+    if payload.status != TraceStatus.RUNNING:
+        _watch_drift(request, payload.agent_name, ctx.tenant_id)
 
     log.info(
         "trace ingested: id=%s agent=%s spans=%d",
@@ -374,6 +379,40 @@ async def ingest_trace(
         len(payload.spans),
     )
     return {"trace_id": str(payload.id), "spans_ingested": len(payload.spans)}
+
+
+_drift_next: dict[tuple[str, str], float] = {}
+
+
+def _watch_drift(request: Request, agent: str, tenant_id: str) -> None:
+    """Compare the agent with its baseline in the background, at most once a minute.
+
+    A run inside that minute books a check for its end, so the last runs of an agent count too.
+    """
+    now, key = time.monotonic(), (tenant_id, agent)
+    due = _drift_next.get(key, now)
+    if due > now + DRIFT_EVERY_SECONDS:
+        return  # the check at the end of this minute is booked
+    if len(_drift_next) > 10_000:
+        _drift_next.clear()
+    wait = max(due - now, 0.0)
+    _drift_next[key] = now + wait + DRIFT_EVERY_SECONDS
+    db, redis = _deps(request)
+    runner = request.app.state.task_runner
+
+    async def send(channel: str, data: dict) -> None:
+        await notify(redis, channel, data)
+
+    def start() -> None:
+        runner.submit(
+            f"drift:{agent}",
+            check_drift(db, agent, settings.drift_kl_threshold, tenant_id, notify=send),
+        )
+
+    if wait:
+        asyncio.get_running_loop().call_later(wait, start)
+    else:
+        start()
 
 
 def _trace_fields(row: Any) -> dict[str, Any]:

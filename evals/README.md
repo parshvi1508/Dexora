@@ -1,3 +1,34 @@
+# Evaluation
+
+Two things are measured: whether **Why?** names the real cause, and whether **Checks** finds unsupported answers.
+
+## Why?
+
+**Gate passed** on 30 December 2026: all 30 cases, `gpt-oss:20b` run with Ollama on a Kaggle GPU (two T4), 7 minutes.
+
+| Cases | Why? | Plain text overlap |
+|---|---|---|
+| Customer memory (10) | 100% | 10% |
+| Rule (10) | 90% | 60% |
+| Document (10) | 100% | 100% |
+| **All (30)** | **97%** | **57%** |
+
+- The score only asks whether the planted part came first. In 7 of the 30 cases **Why?** also blamed other parts. In two of those (rules) they tied with the planted one. In three (documents) an unrelated document was among them.
+- On documents, plain text overlap does just as well, because the answer repeats the words of its source.
+- This is one run with one model. An earlier run with `qwen/qwen3.8-27b` stopped at a rate limit after 6 cases: 5 could be scored, and both methods got 4 of them.
+
+The free Groq plan allowed 100 requests a day per model, too few for a full run in one day.
+
+`causes.py` holds 30 made-up calls. Each has one planted line that should decide the outcome: a customer memory, a rule, or the one document with the answer. The other lines are fillers. A call where the model ignores the planted line is left out. A decision that does not repeat counts as a miss. If the planted part shares first place with others, it gets that share of a point.
+
+**Gate:** the planted part comes first in more than 70% of calls, and more often than with plain text overlap.
+
+```bash
+python -m evals.causes --model qwen/qwen3.8-27b --effort none --out causes.json
+```
+
+It sends the made-up calls to `XAI_LLM_API_URL`, about 20 to 30 per case. Run it again to continue after a stop. The cases are simple and were written by the authors of Dexora, so a good result shows that the method works, not how it does on real agents.
+
 # Detector evaluation
 
 **No complete result yet.** Until a full run on RAGTruth is recorded here, do not quote an accuracy for Dexora.

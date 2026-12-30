@@ -31,6 +31,11 @@ DEFAULT_PATTERNS: list[str] = [
     r"""(?i)(secret|token)["']?\s{0,8}:\s{0,8}(?=\S{0,64}\d)\S{8,}""",
     # Card numbers start with 2221-2720 or 3-6. Rows of years (2019 2020 2021 2022) do not.
     r"\b(?:[3-6]\d{3}|2[2-7]\d{2})[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b",
+    r"\b[A-Z]{5}\d{4}[A-Z]\b",  # Indian tax number (PAN)
+    # Aadhaar: 4-4-4 digits, but not a row of years. Bare digits only after the word.
+    r"(?<![\d-])(?!(?:19|20)\d\d[ -](?:19|20)\d\d)[2-9]\d{3}([ -])\d{4}\1\d{4}\b(?![ -]?\d)",
+    r"(?i)\baadhaa?r(?: number| no)?\W{1,4}(?:is )?\d{12}\b",
+    r"(?i)\b[\w.-]{2,64}@(?:ok(?:hdfcbank|icici|sbi|axis)|ybl|ibl|axl|apl|paytm|upi)\b",  # UPI id
 ]
 
 # Text that a default pattern cannot match without, casefolded; "0" stands for any digit. Looking
@@ -55,6 +60,10 @@ _NEEDLES: list[tuple[str, ...]] = [
     ("secret", "token"),
     ("secret", "token"),
     ("0",),
+    ("0",),
+    ("0",),
+    ("aadha",),
+    ("@",),
 ]
 _DIGIT = re.compile(r"\d")
 

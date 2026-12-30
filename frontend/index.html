@@ -11,9 +11,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/theme.css?v=5">
-  <link rel="stylesheet" href="css/components.css?v=5">
-  <link rel="stylesheet" href="css/views.css?v=5">
+  <link rel="stylesheet" href="css/theme.css?v=6">
+  <link rel="stylesheet" href="css/components.css?v=6">
+  <link rel="stylesheet" href="css/views.css?v=6">
 </head>
 <body class="locked">
   <div id="app">
@@ -25,13 +25,15 @@
         <div class="brand-diamond"><span class="brand-icon" aria-hidden="true">◈</span></div>
         <div class="brand-text-group">
           <span class="brand-text">DEXORA</span>
-          <span class="brand-sub">RAG answer checks</span>
+          <span class="brand-sub">Agent debugger</span>
         </div>
       </div>
       <div class="nav-links">
-        <a href="#/" class="nav-link" data-view="checks"><span class="nav-link-icon" aria-hidden="true">◈</span> Checks</a>
+        <a href="#/" class="nav-link" data-view="traces"><span class="nav-link-icon" aria-hidden="true">⬡</span> Runs</a>
+        <a href="#/drift" class="nav-link" data-view="drift"><span class="nav-link-icon" aria-hidden="true">∿</span> Drift</a>
+        <a href="#/checks" class="nav-link" data-view="checks"><span class="nav-link-icon" aria-hidden="true">◈</span> Checks</a>
         <a href="#/try" class="nav-link" data-view="try"><span class="nav-link-icon" aria-hidden="true">◇</span> Try</a>
-        <a href="#/traces" class="nav-link" data-view="traces"><span class="nav-link-icon" aria-hidden="true">⬡</span> Traces</a>
+        <a href="#/keys" class="nav-link" data-view="keys"><span class="nav-link-icon" aria-hidden="true">⚿</span> Keys</a>
         <a href="#/health" class="nav-link" data-view="health"><span class="nav-link-icon" aria-hidden="true">◎</span> Health</a>
       </div>
       <div class="nav-status">
@@ -54,7 +56,7 @@
       </form>
     </section>
 
-    <!-- Hero, on the Checks page only -->
+    <!-- Hero, on the Runs page only -->
     <section id="hero-landing" class="hero-section" aria-label="Overview">
       <div class="hero-bg-wrap">
         <img src="../assets/web/AETHERIA4.webp" alt="" class="hero-bg-img" loading="lazy">
@@ -62,18 +64,18 @@
       </div>
       <div class="hero-content">
         <p class="hero-title">
-          <span class="hero-title-line">See which claims</span>
-          <span class="hero-title-accent">your documents do not support</span>
+          <span class="hero-title-line">See why your agent</span>
+          <span class="hero-title-accent">did what it did</span>
         </p>
         <div class="hero-stats">
           <div class="hero-stat">
-            <span class="hero-stat-value" id="hero-flagged-count">—</span>
-            <span class="hero-stat-label">Unsupported</span>
+            <span class="hero-stat-value" id="hero-failed-count">—</span>
+            <span class="hero-stat-label">Failed</span>
           </div>
           <div class="hero-stat-divider"></div>
           <div class="hero-stat">
             <span class="hero-stat-value" id="hero-trace-count">—</span>
-            <span class="hero-stat-label">Traces</span>
+            <span class="hero-stat-label">Runs</span>
           </div>
           <div class="hero-stat-divider"></div>
           <div class="hero-stat">
@@ -131,7 +133,7 @@
           <img src="../assets/web/AETHERIA5.webp" alt="" class="view-banner-img" loading="lazy">
           <div class="view-banner-overlay"></div>
           <div class="view-banner-content">
-            <a href="#/" class="btn btn-ghost btn-back">← Checks</a>
+            <a href="#/checks" class="btn btn-ghost btn-back">← Checks</a>
             <h1 tabindex="-1">Check</h1>
           </div>
         </div>
@@ -139,20 +141,14 @@
       </section>
 
       <section id="view-traces" class="view">
-        <div class="view-banner">
-          <img src="../assets/web/AETHERIA1.webp" alt="" class="view-banner-img" loading="lazy">
-          <div class="view-banner-overlay"></div>
-          <div class="view-banner-content">
-            <h1 tabindex="-1">Traces</h1>
-            <p class="view-banner-desc">Every recorded run of your agents</p>
-          </div>
-        </div>
         <div class="view-body">
+          <h1 class="view-title" tabindex="-1">Runs</h1>
           <form id="trace-filter-form" class="view-controls" role="search">
             <div class="search-wrap">
               <span class="search-icon" aria-hidden="true">⌕</span>
               <input type="search" id="filter-trace-agent" aria-label="Filter by exact agent name" placeholder="Agent name (exact)" class="input-field">
             </div>
+            <label class="check-inline"><input type="checkbox" id="filter-trace-failed"> Failed only</label>
             <button type="submit" class="btn btn-secondary">Filter</button>
             <button type="button" id="btn-refresh-traces" class="btn btn-ghost">↻ Refresh</button>
           </form>
@@ -163,7 +159,7 @@
                 <tr>
                   <th>Status</th>
                   <th>Agent</th>
-                  <th>Trace ID</th>
+                  <th>Run</th>
                   <th>Duration</th>
                   <th class="col-optional">Tokens</th>
                   <th class="col-optional">Model</th>
@@ -185,8 +181,8 @@
           <img src="../assets/web/AETHERIA7.webp" alt="" class="view-banner-img" loading="lazy">
           <div class="view-banner-overlay"></div>
           <div class="view-banner-content">
-            <a href="#/traces" class="btn btn-ghost btn-back">← Traces</a>
-            <h1 id="detail-title" tabindex="-1">Trace</h1>
+            <a href="#/" class="btn btn-ghost btn-back">← Runs</a>
+            <h1 id="detail-title" tabindex="-1">Run</h1>
           </div>
         </div>
         <div id="trace-detail" class="view-body"></div>
@@ -198,12 +194,31 @@
           <div class="view-banner-overlay"></div>
           <div class="view-banner-content">
             <button id="btn-back-detail" type="button" class="btn btn-ghost btn-back">← Back</button>
-            <h1 tabindex="-1">Attribution <span class="badge badge-warning">experimental</span></h1>
+            <h1 tabindex="-1">Why?</h1>
           </div>
         </div>
         <div class="view-body">
-          <p class="attr-hint attr-intro">Estimates how much each part of the prompt changed the output. Its accuracy has not been measured, so use it as a hint only.</p>
           <div id="attr-content"></div>
+        </div>
+      </section>
+
+      <section id="view-drift" class="view">
+        <div class="view-banner view-banner-sm">
+          <img src="../assets/web/AETHERIA1.webp" alt="" class="view-banner-img" loading="lazy">
+          <div class="view-banner-overlay"></div>
+          <div class="view-banner-content">
+            <h1 tabindex="-1">Drift</h1>
+            <p class="view-banner-desc">Does an agent still behave as it did?</p>
+          </div>
+        </div>
+        <div id="drift-content" class="view-body"></div>
+      </section>
+
+      <section id="view-keys" class="view">
+        <div class="view-body">
+          <h1 class="view-title" tabindex="-1">Keys</h1>
+          <p class="empty-hint">Give every person and every app its own key, so that you can remove one without the others.</p>
+          <div id="keys-content"></div>
         </div>
       </section>
 

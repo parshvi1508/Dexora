@@ -286,6 +286,80 @@ def _content_text(content: Any) -> str | None:
     return "".join(texts) if texts else None
 
 
+# --- replayable model calls --------------------------------------------------
+
+# Settings that change what a model answers. "Why?" needs them to repeat the call.
+PARAM_KEYS = (
+    "temperature",
+    "top_p",
+    "max_tokens",
+    "max_completion_tokens",
+    "seed",
+    "stop",
+    "tool_choice",
+    "parallel_tool_calls",
+    "response_format",
+    "reasoning_effort",
+)
+
+
+def chat_request(messages: Any, options: dict[str, Any]) -> dict[str, Any]:
+    """The recorded form of a chat call: messages, and tools and settings when given."""
+    data: dict[str, Any] = {"messages": messages}
+    if options.get("tools"):
+        data["tools"] = options["tools"]
+    params = {k: options[k] for k in PARAM_KEYS if options.get(k) is not None}
+    if params:
+        data["params"] = params
+    return data
+
+
+def tool_calls(response: Any) -> list[dict[str, Any]]:
+    """Tools a model response asks for, as [{"name", "args"}]. OpenAI and Anthropic shapes."""
+
+    def get(o: Any, key: str) -> Any:
+        return o.get(key) if isinstance(o, dict) else safe_attr(o, key)
+
+    choices = get(response, "choices")
+    first = choices[0] if isinstance(choices, (list, tuple)) and choices else None
+    message = get(first, "message") if first is not None else get(response, "message") or response
+    calls = get(message, "tool_calls")
+    if not isinstance(calls, (list, tuple)):
+        blocks = get(message, "content")
+        calls = blocks if isinstance(blocks, (list, tuple)) else []
+        calls = [b for b in calls if get(b, "type") == "tool_use"]
+    found = []
+    for call in calls:
+        function = get(call, "function") or call
+        name = get(function, "name")
+        if not isinstance(name, str):
+            continue
+        args: Any = next(
+            (a for k in ("arguments", "args", "input") if (a := get(function, k)) is not None), {}
+        )
+        if isinstance(args, str):
+            try:
+                args = orjson.loads(args)
+            except orjson.JSONDecodeError:
+                pass
+        found.append({"name": name, "args": args})
+    return found
+
+
+def response_info(response: Any) -> tuple[str | None, int | None]:
+    """Model name and total tokens that a provider response reports."""
+
+    def get(o: Any, key: str) -> Any:
+        return o.get(key) if isinstance(o, dict) else safe_attr(o, key)
+
+    model, usage = get(response, "model"), get(response, "usage")
+    total = get(usage, "total_tokens")
+    if total is None:
+        parts = [get(usage, k) for k in ("input_tokens", "output_tokens")]
+        total = sum(parts) if all(type(p) is int for p in parts) else None
+    return model if isinstance(model, str) else None, total if type(total) is int else None
+
+
 def find_query(args: tuple[Any, ...], kwargs: dict[str, Any]) -> str | None:
     named = (kwargs.get(k) for k in ("query", "question", "q"))
     return next((v for v in (*named, *args) if isinstance(v, str)), None)

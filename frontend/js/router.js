@@ -55,7 +55,7 @@ export function handleRoute() {
     if (active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   });
-  document.body.classList.toggle('show-hero', route.viewId === 'view-checks');
+  document.body.classList.toggle('show-hero', route.viewId === 'view-traces');
 
   if (changedView) {
     window.scrollTo({ top: 0, behavior: 'instant' });

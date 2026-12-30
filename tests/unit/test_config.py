@@ -13,9 +13,8 @@ class TestSettings:
         assert s.db_pool_min == 5
         assert s.db_pool_max == 20
         assert s.db_query_timeout == 5.0
-        assert s.xai_default_method == "perturbation"
         assert s.drift_kl_threshold == 0.15
-        assert s.dexora_buffer_size == 1024
+        assert s.redis_password == ""
 
     def test_custom_values(self) -> None:
         s = Settings(

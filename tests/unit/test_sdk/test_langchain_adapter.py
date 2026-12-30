@@ -81,7 +81,7 @@ class TestRag:
         ]
         (llm,) = by_type(t, "llm_call")
         assert llm["output_data"]["response"] == "the answer"
-        assert question in llm["input_data"]["prompts"][0]
+        assert question in llm["input_data"]["messages"][-1]["content"]
 
     def test_repeated_runs_are_separate_traces(self, lc) -> None:
         chain = _rag()
