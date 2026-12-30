@@ -186,3 +186,5 @@ pytest tests/integration
 The API reference is at http://localhost:8000/docs while the server runs. Design decisions are in [decisions-tradeoffs](../decisions-tradeoffs/README.md).
 
 To run Dexora on a server, see [DEPLOYMENT.md](../DEPLOYMENT.md).
+
+Commits are numbered: `v1.01.01`, `v1.01.02` and so on. These are not releases. The releases on PyPI have their own numbers, such as `0.4.0`. Release tags and benchmark results name the commits from before the numbering, which hold the same code.
