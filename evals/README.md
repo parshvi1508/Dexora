@@ -31,7 +31,18 @@ It sends the made-up calls to `XAI_LLM_API_URL`, about 20 to 30 per case. Run it
 
 ## Why? on a public dataset
 
-**No result yet.** Until a run is recorded here, do not quote one.
+**No result for the current engine yet.** Do not quote the run below for it.
+
+Previous engine (commit `819bdeb`, before **Why?** compared combinations), 30 December 2026, `gpt-oss:20b` with Ollama on Kaggle. 99 of 100 questions ran, 33 answers did not match the expected one, 66 were scored:
+
+| A marked paragraph comes first | Why? | Plain text overlap | Chance |
+|---|---|---|---|
+| All scored answers (66) | 69% | **83%** | 20% |
+| Only where **Why?** blamed a paragraph (53) | 85% | 84% | 20% |
+
+- **Plain text overlap won.** On short answers copied from a paragraph, matching words is as good or better, and needs no model calls.
+- In 13 of the 66, **Why?** blamed no paragraph. Two causes are possible, and this run cannot tell them apart: the model knew the answer anyway, or several paragraphs each sufficed.
+- Of all paragraphs **Why?** blamed, only 41% were marked.
 
 `hotpot.py` uses [HotpotQA](https://hotpotqa.github.io) (distractor setting, validation split). Each question comes with 10 Wikipedia paragraphs, and annotators marked the 2 that hold the answer. The model answers from the paragraphs, and the paragraph **Why?** puts first should be a marked one. If several share first place, the score is the share of marked ones among them. When paragraphs decide only together, they share first place (`only_together` counts these cases).
 
