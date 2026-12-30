@@ -1,5 +1,7 @@
 # ADR-020: Perturbation as Default Attribution Method
 
+**Status**: Replaced by ADR-068 and ADR-073 (30 December 2026).
+
 ## Context
 XAI attribution needs to explain why an LLM produced its output. Two paths: input perturbation (mask segments, measure output delta via API) or attention extraction (requires open-weight model on GPU).
 

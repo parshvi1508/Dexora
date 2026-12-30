@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import combinations
 from typing import Any
 
@@ -142,14 +142,14 @@ class Reference:
     args: dict[Key, Any] = field(default_factory=dict)  # those that every run gives alike
     varying: bool = False  # some argument differs between the unchanged runs
     not_repeated: list[dict] = field(default_factory=list)  # recorded with another value
+    changed: int = 0  # unchanged runs that decided differently from the others
 
     @classmethod
     def of(cls, runs: list[Decision], recorded: Decision | None = None) -> Reference:
         tools, _ = Counter(r.tools for r in runs).most_common(1)[0]
         if not tools:
             same = [r for r in runs if not r.tools]
-            sims = [overlap(a.text, b.text) for a, b in combinations(same, 2)] or [1.0]
-            return cls(same, (), sum(sims) / len(sims), min(sims))
+            return replace(cls._of_texts(same), changed=len(runs) - len(same) + _outliers(same))
 
         same = [r for r in runs if r.tools == tools]
         first, *others = [arguments(r) for r in same]
@@ -169,7 +169,14 @@ class Reference:
             if DEFAULT_REPLACEMENT not in str(given[key]):
                 not_repeated.append(_change(key, given[key], value))
         share = len(same) / len(runs)
-        return cls(same, tools, share, share, settled, varying, not_repeated)
+        return cls(
+            same, tools, share, share, settled, varying, not_repeated, len(runs) - len(same)
+        )
+
+    @classmethod
+    def _of_texts(cls, runs: list[Decision]) -> Reference:
+        sims = [overlap(a.text, b.text) for a, b in combinations(runs, 2)] or [1.0]
+        return cls(runs, (), sum(sims) / len(sims), min(sims))
 
     def changes(self, run: Decision) -> list[dict]:
         """Arguments of the same tools that a run gives differently."""
@@ -201,6 +208,16 @@ class Reference:
             return False
         near = sum(overlap(recorded.text, r.text) for r in self.runs) / len(self.runs)
         return near >= SAME_ANSWER * self.agreement
+
+
+def _outliers(texts: list[Decision]) -> int:
+    """How many answers would count as changed when compared with the other ones."""
+    if len(texts) < 3:
+        return 0
+    return sum(
+        Reference._of_texts(texts[:n] + texts[n + 1 :]).effect(text)[1]
+        for n, text in enumerate(texts)
+    )
 
 
 def _change(key: Key, before: Any, after: Any) -> dict:

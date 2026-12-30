@@ -17,8 +17,8 @@ from dexora.server.engines.why import (
     NotReplayable,
     _repeat,
     load_call,
+    numbered_parts,
     paid,
-    split_parts,
     without,
 )
 
@@ -73,10 +73,7 @@ async def save_test(
     call = await load_call(db, blob, span_id)
     if call is None:
         raise NotReplayable("This step does not exist.")
-    parts = split_parts(call)
-    if any(n >= len(parts) for n in remove):
-        raise NotReplayable(f"This step has only {len(parts)} parts.")
-    removed = [parts[n] for n in sorted(set(remove))]
+    removed = await numbered_parts(db, call, span_id, remove)
     stored = {
         "model": call.model,
         "messages": without(call.messages, removed),

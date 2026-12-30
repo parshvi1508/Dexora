@@ -29,8 +29,6 @@ class Settings(BaseSettings):
     xai_llm_api_key: str = ""
     # Groq retired the Llama 3.x defaults on 2026-08-16.
     xai_llm_model: str = "openai/gpt-oss-20b"
-    xai_llm_max_tokens: int = 1024
-    llm_provider: str = "groq"
     # Attribution sends span text to the LLM many times per span, so it is opt-in.
     auto_attribution_enabled: bool = False
     pipeline_max_concurrent: int = 10
@@ -61,7 +59,6 @@ class Settings(BaseSettings):
     r2_bucket: str = ""
     r2_region: str = "auto"
     blob_cache_ttl_seconds: int = 3600
-    use_embeddings: bool = False
     drift_kl_threshold: float = 0.15
     drift_min_samples: int = 20
     # Models the router advises for simple, medium and hard steps. Empty: say only how hard it is.
@@ -89,7 +86,7 @@ class Settings(BaseSettings):
     workspace_calls_per_day: int = 2000
     # The demo agent and its Why? are paid with XAI_LLM_API_KEY. Model calls a day; 0 turns it off.
     demo_calls_per_day: int = 0
-    demo_calls_per_workspace: int = 45
+    demo_calls_per_workspace: int = 70
     # Langfuse servers that runs may be imported from, separated by commas.
     langfuse_urls: str = (
         "https://cloud.langfuse.com,https://us.cloud.langfuse.com,"

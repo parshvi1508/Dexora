@@ -106,7 +106,7 @@ async def run_case(row: dict, model: str, params: dict) -> dict:
 def summary(done: dict[str, dict], cases: int, model: str) -> dict:
     ok = [r for r in done.values() if r["status"] == "ok"]
     named = [r for r in ok if r["blamed"]]
-    unstable = sum(r["status"] == "not_reproduced" for r in done.values())
+    unstable = sum(r["status"] in ("not_reproduced", "not_sure") for r in done.values())
     scored = len(ok) + unstable
 
     def rate(total: float, count: int) -> float | None:
@@ -120,7 +120,7 @@ def summary(done: dict[str, dict], cases: int, model: str) -> dict:
         "wrong_answer": sum(r["status"] == "wrong_answer" for r in done.values()),
         "other": len(done) - scored - sum(r["status"] == "wrong_answer" for r in done.values()),
         "scored": scored,
-        "not_reproduced": unstable,
+        "not_reproduced_or_not_sure": unstable,
         # The model can know an answer without the context. Then no paragraph is the cause.
         "no_paragraph_blamed": len(ok) - len(named),
         "only_together": sum(r["only_together"] for r in ok),

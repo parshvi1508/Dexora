@@ -1,5 +1,7 @@
 # ADR-013: Testing Strategy (3-Tier)
 
+**Status**: Holds, except for `tests/synthetic`, which ADR-073 removed.
+
 ## Context
 Need confidence in correctness without heavy infrastructure. Free-tier constraints.
 

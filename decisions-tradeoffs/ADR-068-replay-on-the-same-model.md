@@ -1,6 +1,6 @@
 # ADR-068: Why? repeats the call on the same model
 
-**Status**: Accepted (30 December 2026). Replaces ADR-020 for the product. The older engines stay for benchmarks.
+**Status**: Accepted (30 December 2026). Replaces ADR-020. ADR-071 changed when a part is blamed, and ADR-073 removed the older engines.
 
 ## Context
 The earlier attribution removed words from the prompt, asked a fixed small model, and scored text overlap. That explains the small model, not the agent. It also fell back to plain text overlap when no model answered.

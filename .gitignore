@@ -27,8 +27,6 @@ venv/
 htmlcov/
 .coverage
 tests/load/results/
-tests/synthetic/results.json
-tests/synthetic/report.md
 
 # Claude Code local config
 .claude/
@@ -46,3 +44,8 @@ notebooks/exported_traces.json
 Thumbs.db
 .DS_Store
 evals/data/
+
+# Originals of the artwork. The site uses only assets/web
+assets/*.png
+assets/*.jpg
+assets/*.mp4

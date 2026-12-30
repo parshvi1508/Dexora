@@ -1,5 +1,7 @@
 # ADR-009: OOP Design Patterns
 
+**Status**: Holds, except for the attribution engines, which ADR-073 removed.
+
 ## Context
 Codebase needs extensibility without coupling. Multiple engines, emitters, storage backends.
 

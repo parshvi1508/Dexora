@@ -15,7 +15,7 @@ Older files name Supabase, Railway and Hugging Face Spaces. Each was a plan at i
 Render deploys `master` after the checks on GitHub pass.
 
 ## Alternatives
-- **Railway**: trial credit instead of a lasting free plan. `railway.json` stays for people who pay for it.
+- **Railway**: trial credit instead of a lasting free plan. ADR-073 removed its file from the repository.
 - **Hugging Face Spaces**: Docker Spaces need a paid plan, and outgoing connections to Postgres are blocked.
 - **Supabase**: works too. Neon sleeps and wakes by itself.
 - **Postgres on Render**: the free database expires.

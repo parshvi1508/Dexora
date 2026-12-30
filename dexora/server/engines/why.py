@@ -1,7 +1,8 @@
 """Why did the agent decide this? Remove one part of the prompt, repeat the call, compare.
 
 The call is repeated on the model the agent used. It runs unchanged first: when that does not
-give the recorded decision, nothing is blamed. See SPEC 25.
+give the recorded decision, nothing is blamed. A model that decides differently by itself is asked
+more often, and a part is blamed only when chance is an unlikely reason. See SPEC 25 and 27.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
+from math import comb
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -27,15 +29,19 @@ from dexora.server.core.db import DatabasePool
 from dexora.server.core.jsonsafe import clean_json, loads
 from dexora.server.engines.decisions import WORDS, Decision, Reference, overlap
 from dexora.server.engines.llm_client import ChatError, GroqClient
-from dexora.server.engines.xai import AttributionOutput, Segment, compute_memory_influence
 
 log = logging.getLogger(__name__)
 
 METHOD = "counterfactual"
 RUNS = 3  # unchanged runs, and runs of a part that seems to matter
+MANY_RUNS = 10  # the same, for a model that does not always decide alike
+MAX_SUSPECTS = 3  # parts that such a model is asked about MANY_RUNS times
+BLAME_CHANCE = 0.02  # a part is blamed when chance explains its result less often than this
+DOUBT_CHANCE = 0.2  # up to here a part may matter, and the answer is "not sure"
 MAX_PARTS = 12
 MIN_DOCUMENT_CHARS = 8
-GROUP_PROBES = 12  # single runs that narrow a combination of parts down
+GROUP_PROBES = 12  # single runs that narrow a combination of parts down, or a long part
+MAX_FOCUS = 3  # long parts that are narrowed down to a sentence
 REMOVED = "(removed)"
 
 _ROLES = {"human": "user", "ai": "assistant", "function": "tool", "developer": "system"}
@@ -258,6 +264,43 @@ def _lines(text: str, start: int, end: int) -> list[tuple[int, int]]:
     ]
 
 
+_SENTENCE_END = re.compile(r"[.!?]['\")\]]*\s+|[。！？।]\s*")
+_NOT_AN_END = {"mr", "mrs", "ms", "dr", "prof", "st", "vs", "approx", "e.g", "i.e", "etc", "cf"}
+
+
+def _sentences(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """Ranges of the sentences on one line. Better too few than half a sentence."""
+    ranges, begin = [], start
+    for m in _SENTENCE_END.finditer(text, start, end):
+        if m.end() >= end or text[m.end()].islower():
+            continue
+        word = text[begin : m.start()].rsplit(None, 1)[-1:]
+        last = word[0].lstrip("([\"'").lower() if word else ""
+        # "Dr. Smith", "J. Smith" and "1. First" go on after the point.
+        if last in _NOT_AN_END or (
+            m.group()[0] == "." and (len(last) < 2 or last.isdigit() and len(last) < 3)
+        ):
+            continue
+        stop = m.start() + len(m.group().rstrip())
+        if WORDS.search(text, begin, stop) and WORDS.search(text, m.end(), end):
+            ranges.append((begin, stop))
+            begin = m.end()
+    return [*ranges, (begin, end)]
+
+
+def _question_range(text: str, gaps: list[tuple[int, int]], asked: str) -> tuple[int, int] | None:
+    """Where the last user message asks something: the known question, or a guess."""
+    for start, end in reversed(gaps):
+        at = text.rfind(asked, start, end) if asked else -1
+        if at >= 0:
+            return at, at + len(asked)
+    if not gaps:
+        return None
+    # Without a known question: the last one asked on the last line, or else its last sentence.
+    found = _sentences(text, *gaps[-1])
+    return next((r for r in reversed(found) if "?" in text[r[0] : r[1]]), found[-1])
+
+
 def _tool_names(messages: list[dict]) -> dict[str, str]:
     return {
         c["id"]: str(c["function"].get("name"))
@@ -268,7 +311,7 @@ def _tool_names(messages: list[dict]) -> dict[str, str]:
 
 
 def split_parts(call: Call) -> list[Part]:
-    """What can be removed: documents, tool results, and the lines of every message."""
+    """What can be removed: documents, tool results, and lines or sentences of messages."""
     names = _tool_names(call.messages)
     last_user = max((i for i, m in enumerate(call.messages) if m["role"] == "user"), default=-1)
     parts: list[Part] = []
@@ -296,21 +339,21 @@ def split_parts(call: Call) -> list[Part]:
             add("retrieved", label, start, end)
             position = end
         gaps += _lines(text, position, len(text))
-        asked = (call.question or "").strip()
-        holds_question = i == last_user and [asked and asked in text[s:e] for s, e in gaps]
-        for n, (start, end) in enumerate(gaps):
-            if i == last_user:
-                # Without a known question, the last line of the last user message is it.
-                known = holds_question and any(holds_question)
-                is_question = holds_question[n] if known else n == len(gaps) - 1  # type: ignore[index]
-                add(*(("question", "Question") if is_question else ("prompt", "Prompt")),
-                    start, end)  # fmt: skip
-            elif role == "user":
+        if i == last_user and (q := _question_range(text, gaps, (call.question or "").strip())):
+            add("question", "Question", *q)
+            around = [r for s, e in gaps for r in ((s, min(e, q[0])), (max(s, q[1]), e))]
+            gaps = [
+                (s + len(text[s:e]) - len(text[s:e].lstrip()), s + len(text[s:e].rstrip()))
+                for s, e in dict.fromkeys(around)
+                if s < e and WORDS.search(text, s, e)
+            ]
+        for start, end in gaps:
+            if role == "user" and i != last_user:
                 add("history", "Earlier message", start, end)
             else:
                 add("prompt", "Instructions" if role == "system" else "Prompt", start, end)
     parts.sort(key=lambda p: (p.message, p.start))
-    return _merge(parts, call.messages)
+    return _split_long(_merge(parts, call.messages), call.messages)
 
 
 def _merge(parts: list[Part], messages: list[dict]) -> list[Part]:
@@ -328,6 +371,45 @@ def _merge(parts: list[Part], messages: list[dict]) -> list[Part]:
         text = messages[a.message]["content"][a.start : b.end]
         parts[n : n + 2] = [replace(a, end=b.end, text=text)]
     return parts
+
+
+def _split_long(parts: list[Part], messages: list[dict]) -> list[Part]:
+    """Split the longest lines at a sentence, as long as there are fewer than MAX_PARTS."""
+    whole: set[tuple[int, int]] = set()
+    while len(parts) < MAX_PARTS:
+        lines = [
+            (len(p.text), -n)
+            for n, p in enumerate(parts)
+            if p.kind == "prompt" and (p.message, p.start) not in whole
+        ]
+        if not lines:
+            break
+        n = -max(lines)[1]
+        part = parts[n]
+        text = messages[part.message]["content"]
+        found = _sentences(text, part.start, part.end)
+        if len(found) < 2:
+            whole.add((part.message, part.start))
+            continue
+        middle = (part.start + part.end) / 2
+        cut = min(range(1, len(found)), key=lambda k: abs(found[k][0] - middle))
+        parts[n : n + 1] = [
+            replace(part, start=s, end=e, text=text[s:e])
+            for s, e in ((part.start, found[cut - 1][1]), (found[cut][0], part.end))
+        ]
+    return parts
+
+
+def _pieces(part: Part, messages: list[dict]) -> list[Part]:
+    """The sentences of a part, to say which of them matters."""
+    if part.kind not in ("prompt", "retrieved", "history"):
+        return []
+    text = messages[part.message]["content"]
+    return [
+        replace(part, start=s, end=e, text=text[s:e])
+        for line in _lines(text, part.start, part.end)
+        for s, e in _sentences(text, *line)
+    ]
 
 
 def tested_parts(parts: list[Part]) -> list[int]:
@@ -378,68 +460,137 @@ async def _repeat(
     return [r for r in runs if r is not None]
 
 
-async def _test(call: Call, reference: Reference, parts: list[Part]) -> dict[str, Any]:
-    """Remove parts. One run, and more only when the decision seems to change."""
-    messages = without(call.messages, parts)
-    runs = await _repeat(call, messages, 1)
-    if any(reference.effect(r)[1] for r in runs):
-        runs += await _repeat(call, messages, RUNS - 1)
-    results = [reference.effect(r) for r in runs]
-    changed = sum(c for _, c in results)
-    example = next((r for r, (_, c) in zip(runs, results) if c), runs[0] if runs else None)
-    return {
-        "effect": round(sum(e for e, _ in results) / len(results), 4) if results else None,
-        "changed": bool(results) and changed * 2 > len(results),
-        "changed_runs": changed,
-        "runs": len(results),
-        "example": example.summary() if example else None,
-        "changes": reference.changes(example) if example else [],
-    }
+def chance_of(changed: int, runs: int, control_changed: int, controls: int) -> float:
+    """How often chance alone gives a part this many changed runs or more (Fisher's exact test)."""
+    total = changed + control_changed
+    ways = sum(
+        comb(runs, k) * comb(controls, total - k)
+        for k in range(changed, min(runs, total) + 1)
+        if total - k <= controls
+    )
+    return ways / comb(runs + controls, total)
 
 
-async def _smallest(
-    call: Call, reference: Reference, parts: list[Part], group: list[int]
-) -> list[int]:
-    """The fewest parts of a group that change the decision when they are removed together.
+class _Trial:
+    """The unchanged runs of a call, and runs without some of its parts compared to them."""
 
-    Removing the whole group is known to change it, and removing one part is known not to."""
-    needed: list[int] = []
-    rest, probes = list(group), GROUP_PROBES
-    while rest:
-        # Without `needed` and the first `high` of the rest, the decision changes.
-        low, high = max(0, 2 - len(needed)), len(rest)
-        while low < high and probes:
-            middle, probes = (low + high) // 2, probes - 1
-            removed = [parts[n] for n in needed + rest[:middle]]
-            runs = await _repeat(call, without(call.messages, removed), 1)
-            if any(reference.effect(r)[1] for r in runs):
-                high = middle
-            else:
-                low = middle + 1
-        if low < high:  # no probes left: this set is not the smallest, but it is a cause
-            return sorted(needed + rest[:high])
-        if not high:
-            break
-        needed.append(rest[high - 1])
-        rest = rest[: high - 1]
-    return sorted(needed)
+    def __init__(self, call: Call) -> None:
+        self.call = call
+        self.controls: list[Decision] = []
+        self.unsteady = False  # the model decides differently by itself
+        self.probes = GROUP_PROBES
 
+    async def control(self, total: int) -> None:
+        """Have at least this many unchanged runs, and compare with all of them."""
+        missing = max(0, total - len(self.controls))
+        self.controls += await _repeat(self.call, self.call.messages, missing)
+        if len(self.controls) < 2:
+            raise NotReplayable("The model did not answer when the step was repeated. Try later.")
+        self.reference = Reference.of(self.controls, self.call.recorded)
+        self.unsteady = self.unsteady or self.reference.changed > 0
 
-async def _combination(
-    call: Call, reference: Reference, parts: list[Part], group: list[int]
-) -> dict[str, Any] | None:
-    """Parts that hide each other, such as two memories that say the same. None without any."""
-    if len(group) < 2:
-        return None
-    whole = await _test(call, reference, [parts[n] for n in group])
-    if not whole["changed"]:
-        return None
-    fewest = await _smallest(call, reference, parts, group)
-    if len(fewest) < len(group):
-        found = await _test(call, reference, [parts[n] for n in fewest])
-        if found["changed"]:
-            return {"parts": fewest, **found}
-    return {"parts": group, **whole}
+    def repeats(self) -> bool:
+        """Whether the unchanged call mostly gives the recorded decision."""
+        reference = self.reference
+        return (
+            reference.matches(self.call.recorded)
+            and reference.changed * 2 < len(self.controls)
+        )  # fmt: skip
+
+    def changed(self, runs: list[Decision]) -> int:
+        return sum(self.reference.effect(r)[1] for r in runs)
+
+    async def run(self, parts: list[Part], times: int) -> list[Decision]:
+        return await _repeat(self.call, without(self.call.messages, parts), times)
+
+    async def screen(self, parts: list[Part]) -> list[Decision]:
+        """One run without these parts, and more only when the decision seems to change."""
+        runs = await self.run(parts, 1)
+        return runs + await self.run(parts, RUNS - 1) if self.changed(runs) else runs
+
+    async def look_closer(self, all_runs: list[list[Decision]]) -> None:
+        """More unchanged runs when something changed, and most when the model is unsteady."""
+        if any(self.changed(runs) for runs in all_runs):
+            await self.control(2 * RUNS)
+        if any(0 < self.changed(runs) < len(runs) for runs in all_runs):
+            self.unsteady = True
+        if self.unsteady:
+            await self.control(MANY_RUNS)
+
+    async def test(self, parts: list[Part]) -> dict[str, Any]:
+        """The full test of one removal."""
+        runs = await self.screen(parts)
+        await self.look_closer([runs])
+        if self.unsteady and self.changed(runs):
+            runs = await self.run(parts, MANY_RUNS)
+        return self.outcome(runs)
+
+    def outcome(self, runs: list[Decision], enough: bool = True) -> dict[str, Any]:
+        """What removing something did. `enough` is False when it ran too seldom to be blamed."""
+        results = [self.reference.effect(r) for r in runs]
+        changed = sum(c for _, c in results)
+        chance = chance_of(changed, len(runs), self.reference.changed, len(self.controls))
+        blamed = enough and bool(changed) and chance <= BLAME_CHANCE
+        example = next((r for r, (_, c) in zip(runs, results) if c), runs[0] if runs else None)
+        return {
+            "effect": round(sum(e for e, _ in results) / len(results), 4) if results else None,
+            "changed": blamed,
+            "unsure": not blamed and bool(changed) and chance <= DOUBT_CHANCE,
+            "changed_runs": changed,
+            "runs": len(results),
+            "example": example.summary() if example else None,
+            "changes": self.reference.changes(example) if example else [],
+        }
+
+    async def smallest(self, parts: list[Part], group: list[int], least: int) -> list[int]:
+        """The fewest parts of a group that change the decision when they are removed together.
+
+        Removing the whole group is known to change it, and fewer than `least` parts are not."""
+        needed: list[int] = []
+        rest = list(group)
+        while rest:
+            # Without `needed` and the first `high` of the rest, the decision changes.
+            low, high = max(0, least - len(needed)), len(rest)
+            while low < high and self.probes:
+                middle, self.probes = (low + high) // 2, self.probes - 1
+                if self.changed(await self.run([parts[n] for n in needed + rest[:middle]], 1)):
+                    high = middle
+                else:
+                    low = middle + 1
+            if low < high:  # no probes left: this set is not the smallest, but it is a cause
+                return sorted(needed + rest[:high])
+            if not high:
+                break
+            needed.append(rest[high - 1])
+            rest = rest[: high - 1]
+        return sorted(needed)
+
+    async def combination(self, parts: list[Part], group: list[int]) -> dict[str, Any] | None:
+        """Parts that hide each other, such as two memories that say the same. None without any."""
+        if len(group) < 2:
+            return None
+        whole = await self.test([parts[n] for n in group])
+        if not whole["changed"]:
+            return None
+        if not self.unsteady:  # single runs say little about an unsteady model
+            fewest = await self.smallest(parts, group, 2)
+            if len(fewest) < len(group):
+                found = await self.test([parts[n] for n in fewest])
+                if found["changed"]:
+                    return {"parts": fewest, **found}
+        return {"parts": group, **whole}
+
+    async def focus(self, part: Part) -> list[str] | None:
+        """The sentences of a cause that matter, or None when it is all of them or not clear."""
+        pieces = _pieces(part, self.call.messages)
+        if len(pieces) < 2:
+            return None
+        fewest = await self.smallest(pieces, list(range(len(pieces))), 1)
+        if not 0 < len(fewest) < len(pieces):
+            return None
+        chosen = [pieces[n] for n in fewest]
+        runs = await self.run(chosen, RUNS)
+        return [p.text for p in chosen] if runs and self.changed(runs) == len(runs) else None
 
 
 async def explain(call: Call) -> dict[str, Any]:
@@ -447,16 +598,24 @@ async def explain(call: Call) -> dict[str, Any]:
     if not (call.client or _llm).configured:
         raise NotReplayable("No model endpoint is configured. Set XAI_LLM_API_KEY on the server.")
     parts = split_parts(call)
-    controls = await _repeat(call, call.messages, RUNS)
-    if len(controls) < 2:
-        raise NotReplayable("The model did not answer when the step was repeated. Try later.")
-    reference = Reference.of(controls, call.recorded)
+    trial = _Trial(call)
+    await trial.control(RUNS)
+    tested = tested_parts(parts)
+    outcomes: list[dict[str, Any]] = []
+    if trial.repeats():
+        runs = list(await asyncio.gather(*(trial.screen([parts[n]]) for n in tested)))
+        await trial.look_closer(runs)
+        if trial.repeats():
+            outcomes = await _judge(trial, [[parts[n]] for n in tested], runs)
+
+    reference = trial.reference
     flags = _doubts(call, reference)
     result: dict[str, Any] = {
         "status": "ok",
         "model": call.model,
         "decision": call.recorded.summary(),
-        "controls": [c.summary() for c in controls],
+        "controls": [c.summary() for c in trial.controls],
+        "controls_changed": reference.changed,
         "agreement": round(reference.agreement, 4),
         "flags": flags,
         "not_repeated": reference.not_repeated,
@@ -467,35 +626,65 @@ async def explain(call: Call) -> dict[str, Any]:
         "together": None,
         "influence": None,
     }
-    if not reference.matches(call.recorded):
+    if not outcomes:
         result["status"] = "not_reproduced"
         return result
 
-    tested = tested_parts(parts)
     if len(tested) < len(parts):
         flags.append("some_history_not_tested")
-    outcomes = await asyncio.gather(*(_test(call, reference, [parts[n]]) for n in tested))
     for n, outcome in zip(tested, outcomes):
         result["parts"][n].update(outcome)
     if any(o["effect"] is None for o in outcomes):
         flags.append("some_runs_failed")
 
-    def unchanged(group: list[int]) -> bool:
-        return not any(result["parts"][n]["changed"] for n in group)
+    def open_question(group: list[int]) -> bool:
+        """Whether nothing in the group is blamed or suspected, so it may hide a combination."""
+        return not any(result["parts"][n].get(k) for n in group for k in ("changed", "unsure"))
 
     retrieved = [n for n in tested if parts[n].kind == "retrieved"]
     context = [n for n in tested if parts[n].kind != "question"]
-    if unchanged(retrieved):
-        result["together"] = await _combination(call, reference, parts, retrieved)
-    if not result["together"] and unchanged(context) and context != retrieved:
-        result["together"] = await _combination(call, reference, parts, context)
+    if open_question(retrieved):
+        result["together"] = await trial.combination(parts, retrieved)
+    if not result["together"] and open_question(context) and context != retrieved:
+        result["together"] = await trial.combination(parts, context)
 
-    causes = [n for n in tested if result["parts"][n]["changed"]]
-    causes += (result["together"] or {}).get("parts", [])
+    single = [n for n in tested if result["parts"][n]["changed"]]
+    if not trial.unsteady:
+        strongest = sorted(single, key=lambda n: -result["parts"][n]["effect"])
+        for n in strongest[:MAX_FOCUS]:
+            result["parts"][n]["focus"] = await trial.focus(parts[n])
+    if trial.unsteady:
+        flags.append("model_is_unsteady")
+        if not single and not result["together"]:
+            result["status"] = "not_sure"
+    # A combination can need more unchanged runs than the parts did.
+    result["controls"] = [c.summary() for c in trial.controls]
+    result["controls_changed"] = trial.reference.changed
+    causes = single + (result["together"] or {}).get("parts", [])
     if any(parts[n].kind in ("history", "tool_result") for n in causes):
         flags.append("cause_is_an_earlier_step")
     result["influence"] = _influence(result, retrieved)
     return result
+
+
+async def _judge(
+    trial: _Trial, removals: list[list[Part]], runs: list[list[Decision]]
+) -> list[dict[str, Any]]:
+    """The outcome of every removal. An unsteady model is asked again about the likeliest ones."""
+    if not trial.unsteady:
+        return [trial.outcome(r) for r in runs]
+
+    async def topped(parts: list[Part], have: list[Decision]) -> list[Decision]:
+        return have + await trial.run(parts, max(0, RUNS - len(have)))
+
+    runs = list(await asyncio.gather(*(topped(p, r) for p, r in zip(removals, runs))))
+    order = sorted(range(len(runs)), key=lambda n: -trial.changed(runs[n]))
+    suspects = [n for n in order if trial.changed(runs[n])][:MAX_SUSPECTS]
+    # New runs only: the first ones made a part a suspect, so they would count against it twice.
+    fresh = await asyncio.gather(*(trial.run(removals[n], MANY_RUNS) for n in suspects))
+    for n, found in zip(suspects, fresh):
+        runs[n] = found
+    return [trial.outcome(r, enough=n in suspects) for n, r in enumerate(runs)]
 
 
 def _doubts(call: Call, reference: Reference) -> list[str]:
@@ -512,24 +701,32 @@ def _doubts(call: Call, reference: Reference) -> list[str]:
 
 
 def _influence(result: dict[str, Any], retrieved: list[int]) -> dict[str, Any] | None:
-    """Memory influence (ADR-022). None when nothing was retrieved. Only real changes count."""
+    """Memory influence (ADR-022): the effect of retrieved text divided by that of the question.
+
+    None when nothing was retrieved. Only real changes count."""
     if not retrieved:
         return None
     together = result["together"]
     scored = [(p["kind"], p["effect"]) for p in result["parts"] if p["changed"]]
     if together:
         kinds = {result["parts"][n]["kind"] for n in together["parts"]}
-        scored += [(kind, together["effect"]) for kind in sorted(kinds)]
-    found = compute_memory_influence(
-        AttributionOutput([Segment("", 0, 0, k) for k, _ in scored], [e for _, e in scored],
-                          None, METHOD),
-        retrieved_labels={"retrieved"},
-        query_label="question",
-    )  # fmt: skip
-    data = asdict(found)
-    if data["score"] == float("inf"):
-        data["score"] = None  # retrieved text decided alone; there is no ratio
-    return data
+        scored += [(kind, together["effect"]) for kind in kinds]
+    found = sum(e for kind, e in scored if kind == "retrieved")
+    asked = sum(e for kind, e in scored if kind == "question")
+    score: float | None = None  # retrieved text decided alone; there is no ratio
+    if asked:
+        score = found / asked
+        risk = "high" if score > 1.0 else "low" if score < 0.3 else "normal"
+    elif found:
+        risk = "memory_override"
+    else:
+        score, risk = 0.0, "no_query_signal" if scored else "no_data"
+    return {
+        "score": score,
+        "retrieved_attribution": found,
+        "query_attribution": asked,
+        "risk_level": risk,
+    }
 
 
 # --- what it will cost ---------------------------------------------------------
@@ -546,12 +743,21 @@ def estimate(call: Call, url: str) -> dict[str, Any]:
     """Model calls and tokens that explain() needs. The most, when every part seems to matter."""
     parts = split_parts(call)
     tested = tested_parts(parts)
+    count = len(tested)
     retrieved = sum(parts[n].kind == "retrieved" for n in tested)
     context = sum(parts[n].kind != "question" for n in tested)
-    fewest = RUNS + len(tested)
-    most = RUNS + RUNS * len(tested) + (RUNS if 1 < retrieved < context else 0)
-    if context > 1:  # the whole group, narrowing it down, and the result once more
-        most += RUNS + min(GROUP_PROBES, 3 * context.bit_length()) + RUNS
+    groups = (retrieved > 1) + (context > max(1, retrieved))
+    fewest = RUNS + count
+    one_test = RUNS + MANY_RUNS
+    narrowing = min(GROUP_PROBES, 3 * context.bit_length()) + one_test if groups else 0
+    most = max(
+        # An unsteady model, with nothing to blame until the end.
+        MANY_RUNS + RUNS * count + MANY_RUNS * min(MAX_SUSPECTS, count) + one_test * groups,
+        # A steady one, with parts that hide each other.
+        MANY_RUNS + count + (RUNS - 1) * (count - context) + one_test * groups + narrowing,
+        # A steady one, where every part matters.
+        2 * RUNS + RUNS * count + GROUP_PROBES + RUNS * min(MAX_FOCUS, count),
+    )
     given = len(orjson.dumps([call.messages, call.tools])) // CHARS_PER_TOKEN + 1
     answer = len(orjson.dumps([call.recorded.text, call.recorded.calls])) // CHARS_PER_TOKEN + 1
     price = LIST_PRICES.get((urlsplit(url).hostname or "", call.model))
@@ -640,6 +846,31 @@ async def store(
     return {"id": str(attribution_id), "span_id": str(span_id), "status": result["status"]}
 
 
+async def numbered_parts(
+    db: DatabasePool, call: Call, span_id: uuid.UUID, numbers: list[int]
+) -> list[Part]:
+    """The parts with these numbers in the explanation of a step. Raises NotReplayable."""
+    parts = split_parts(call)
+    if any(n >= len(parts) for n in numbers):
+        raise NotReplayable(f"This step has only {len(parts)} parts.")
+    stored = loads(
+        await db.fetchval(
+            """SELECT input_segments FROM attributions
+               WHERE span_id=$1 AND method=$2 AND details->>'status' <> 'error'
+               ORDER BY computed_at DESC LIMIT 1""",
+            span_id,
+            METHOD,
+        )
+    )
+    # An older version of Dexora may have numbered the parts in another way.
+    if stored and [p.get("text") for p in stored] != [clean_json(p.text) for p in parts]:
+        raise NotReplayable(
+            "This explanation was made by an older version of Dexora, which split the prompt "
+            "differently. Run Why? again first."
+        )
+    return [parts[n] for n in sorted(set(numbers))]
+
+
 async def what_if(
     db: DatabasePool, span_id: uuid.UUID, remove: list[int], blob: BlobStore | None = None
 ) -> dict | None:
@@ -647,10 +878,7 @@ async def what_if(
     call = await load_call(db, blob, span_id)
     if call is None:
         return None
-    parts = split_parts(call)
-    if any(n >= len(parts) for n in remove):
-        raise NotReplayable(f"This step has only {len(parts)} parts.")
-    removed = [parts[n] for n in sorted(set(remove))]
+    removed = await numbered_parts(db, call, span_id, remove)
     async with paid(db, call) as ready:
         result = await _compare(ready, without(call.messages, removed), call.model)
     return {"span_id": str(span_id), "removed": [asdict(p) for p in removed], **result}

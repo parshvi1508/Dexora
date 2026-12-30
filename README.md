@@ -18,10 +18,10 @@ A run also shows which steps look easy enough for a smaller model, with a button
 
 ## Limits
 
-- **Why? costs model calls.** One explanation often takes 15 to 40 calls, and sends the recorded prompt to the model provider. The page shows the number of calls, and a price when it is known, before you start. On 30 December 2026 the free Groq plan allowed 100 requests a day per model, which is about three to five explanations. `WORKSPACE_CALLS_PER_DAY` caps what one workspace can spend.
+- **Why? costs model calls.** One explanation often takes 15 to 30 calls, up to about 100 when the model does not always decide alike, and sends the recorded prompt to the model provider. The page shows the number of calls, and a price when it is known, before you start. On 30 December 2026 the free Groq plan allowed 100 requests a day per model, which is about three to six explanations. `WORKSPACE_CALLS_PER_DAY` caps what one workspace can spend.
 - **It needs the same model.** The endpoint must serve the model your agent used. Dexora does not use another model in its place.
-- **It needs a decision that repeats.** If the unchanged prompt gives another result now, Dexora says so and blames nothing.
-- **It tests at most 12 parts.** First one at a time, then together when none decides alone. If one part decides, a second cause that only works together with another is not looked for. Tool descriptions are not tested.
+- **It needs a decision that repeats.** If the unchanged prompt gives another result now, Dexora says so and blames nothing. If the model is random, it repeats the calls more often and blames a part only when chance is an unlikely reason. Otherwise the answer is "not sure".
+- **It tests at most 12 parts**, which are lines or sentences. A long part that decides is then narrowed down to its sentences. First one at a time, then together when none decides alone. If one part decides, a second cause that only works together with another is not looked for. Tool descriptions are not tested.
 - **Accuracy is not proven.** The test methods and results so far are in [evals/README.md](https://github.com/parshvi1508/Dexora/blob/master/evals/README.md). The judge behind Checks raised many false alarms in a partial test, so use a check as a hint where to look.
 - **Checks compare with the documents, not the truth.** They run after the answer was given, and do not block it.
 - **Long text is cut.** The SDK keeps the first 32,000 characters of each document and 200 documents per retrieval.

@@ -107,9 +107,13 @@ async def _explanation(step_id: UUID) -> dict | None:
 async def why(step_id: UUID, again: bool = False) -> dict:
     """Which parts of the prompt made an llm_call step decide as it did.
 
-    Repeats the call without each part on the step's own model (often 15 or more model calls), so
-    it can take a minute. A stored explanation is returned unless again is true.
+    Repeats the call without each part on the step's own model (often 15 or more model calls, and
+    up to about 100 when the model does not always decide alike), so it can take a minute. A
+    stored explanation is returned unless again is true.
     status not_reproduced means the decision does not repeat, so no part can be blamed.
+    status not_sure means that the model is random here and no part stands out clearly.
+    may_matter lists parts that are not proven to be a cause: do not report them as one.
+    focus in a part of caused_by holds the sentences of that part which matter.
     changes lists tool arguments that are different without a part. caused_only_together holds
     part numbers that change the decision only when all of them are removed.
     """
@@ -141,11 +145,14 @@ async def why(step_id: UUID, again: bool = False) -> dict:
             "model": details.get("model"),
             "decision": details.get("decision"),
             "caused_by": [p for p in parts if p.get("changed")],
+            "may_matter": [p for p in parts if p.get("unsure")],
             "no_effect": [
                 {k: p.get(k) for k in ("part", "label", "text")}
                 for p in parts
-                if not p.get("changed")
+                if not p.get("changed") and not p.get("unsure")
             ],
+            "unchanged_runs": len(details.get("controls") or []),
+            "unchanged_runs_that_decided_differently": details.get("controls_changed"),
             "caused_only_together": details.get("together"),
             "arguments_not_repeated": details.get("not_repeated"),
             "memory_influence": details.get("influence"),

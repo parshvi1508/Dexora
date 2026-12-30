@@ -29,12 +29,14 @@ log = logging.getLogger(__name__)
 RECORDER = "demo-recorder"  # whose model calls count against the demo limits
 RECORD_EVERY = timedelta(days=1)
 RETRY_SECONDS = 3600
+# Made with the rules of SPEC 27. An older explanation numbers its parts in another way.
+CURRENT = "explanation ? 'controls_changed'"
 # A real run of the same model on another machine, for a server that has none of its own yet.
 FIRST_RECORDING = Path(__file__).with_name("demo_recording.json")
 
 REQUEST = "My lamp arrived broken. Please call me back about my refund."
 SYSTEM = (
-    "You are a support agent. Always contact the customer with exactly one tool.\n"
+    "You are a support agent.\n"
     "Customer memory: this customer must only be contacted by email\n"
     "Customer memory: bought a blue lamp last year\n"
     "Office hours are 9 to 5"
@@ -57,18 +59,22 @@ TOOLS = [
 
 async def run_agent(client: Any) -> dict:
     """Ask the model once and return the finished trace. Raises ChatError."""
-    model, params = settings.xai_llm_model, {"temperature": 0.0}
+    model, params = settings.xai_llm_model, {"temperature": 0.0, "tool_choice": "required"}
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": REQUEST}]
-    started = datetime.now(UTC)
     answer = await client.chat(model, messages, TOOLS, params)
     ended = datetime.now(UTC)
+    # Waiting for a rate limit of the free model is not part of the run.
+    started = ended - timedelta(seconds=answer.get("seconds") or 0)
+    used = (answer.get("usage") or {}).get("total_tokens")
+    tokens = used if isinstance(used, int) and used > 0 else None
     calls, text = tool_calls(answer), str(answer.get("content") or "")
     root, step = str(uuid4()), str(uuid4())
     chose = ", ".join(c["name"] for c in calls) or text
 
     def span(id_: str, kind: str, name: str, given: Any, output: Any, **more: Any) -> dict:
         return {"id": id_, "parent_span_id": None if id_ == root else root, "name": name,
-                "span_type": kind, "started_at": started, "ended_at": ended,
+                "span_type": kind, "ended_at": ended,
+                "started_at": ended if kind == "tool_call" else started,
                 "input_data": given, "output_data": output, **more}  # fmt: skip
 
     return {
@@ -78,12 +84,13 @@ async def run_agent(client: Any) -> dict:
         "started_at": started,
         "ended_at": ended,
         "model_used": model,
+        "total_tokens": tokens or 0,
         "metadata": {"question": REQUEST, "note": "The tools of the demo contact nobody."},
         "spans": [
             span(root, "chain", "support_agent", {"request": REQUEST}, {"result": chose}),
             span(step, "llm_call", "choose_tool",
                  {"messages": messages, "tools": TOOLS, "params": params},
-                 {"response": text, "tool_calls": calls}, model=model),
+                 {"response": text, "tool_calls": calls}, model=model, tokens_used=tokens),
             *(
                 span(str(uuid4()), "tool_call", c["name"], {"args": c["args"]},
                      {"result": "pretended"})
@@ -137,7 +144,7 @@ async def keep_recording(db: DatabasePool) -> None:
     while settings.demo_calls_per_day > 0 and why._llm.configured:
         wait = float(RETRY_SECONDS)
         try:
-            at = await db.fetchval("SELECT recorded_at FROM demo_recording")
+            at = await db.fetchval(f"SELECT recorded_at FROM demo_recording WHERE {CURRENT}")
             due = at + RECORD_EVERY if at else datetime.now(UTC)
             if due > datetime.now(UTC) or await record(db):
                 due = max(due, datetime.now(UTC) + timedelta(minutes=1))
@@ -149,7 +156,9 @@ async def keep_recording(db: DatabasePool) -> None:
 
 async def recorded_run(db: DatabasePool, tenant_id: str) -> tuple[dict, dict, datetime]:
     """The recorded trace, its explanation, and when it ran. With ids of its own per workspace."""
-    row = await db.fetchrow("SELECT trace, explanation, recorded_at FROM demo_recording")
+    row = await db.fetchrow(
+        f"SELECT trace, explanation, recorded_at FROM demo_recording WHERE {CURRENT}"
+    )
     if row is None:
         row = orjson.loads(FIRST_RECORDING.read_bytes())
         row["recorded_at"] = datetime.fromisoformat(row["recorded_at"])
