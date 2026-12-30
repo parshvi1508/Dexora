@@ -4,12 +4,23 @@ from __future__ import annotations
 
 import sys
 
+HELP = """usage: dexora COMMAND
+
+  test         run the decision tests saved on a Dexora server
+  mcp          serve Dexora to a coding agent         needs dexora[mcp]
+  create-key, list-keys, revoke-key                   needs dexora[server]
+  --version    show the version
+"""
+
 
 def main() -> int:
     if sys.argv[1:] in (["--version"], ["version"]):
         from dexora import __version__
 
         print(__version__)
+        return 0
+    if sys.argv[1:] in ([], ["--help"], ["-h"], ["help"]):
+        print(HELP, end="")
         return 0
     if sys.argv[1:2] == ["test"]:
         from dexora.testing import run as run_tests
