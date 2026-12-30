@@ -11,15 +11,16 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/theme.css?v=9">
-  <link rel="stylesheet" href="css/components.css?v=9">
-  <link rel="stylesheet" href="css/views.css?v=9">
+  <link rel="stylesheet" href="css/theme.css?v=10">
+  <link rel="stylesheet" href="css/components.css?v=10">
+  <link rel="stylesheet" href="css/views.css?v=10">
 </head>
 <body class="locked">
   <div id="app">
     <canvas id="particle-canvas" aria-hidden="true"></canvas>
     <div id="toast-container" aria-live="polite"></div>
 
+    <div id="tour"></div>
     <nav id="nav" aria-label="Main">
       <div class="nav-brand">
         <div class="brand-diamond"><span class="brand-icon" aria-hidden="true">◈</span></div>
@@ -30,6 +31,7 @@
       </div>
       <div class="nav-links">
         <a href="#/" class="nav-link" data-view="traces"><span class="nav-link-icon" aria-hidden="true">⬡</span> Runs</a>
+        <a href="#/start" class="nav-link" data-view="start"><span class="nav-link-icon" aria-hidden="true">＋</span> Try a prompt</a>
         <a href="#/tests" class="nav-link" data-view="tests"><span class="nav-link-icon" aria-hidden="true">✓</span> Tests</a>
         <a href="#/checks" class="nav-link" data-view="checks"><span class="nav-link-icon" aria-hidden="true">◈</span> Checks</a>
         <a href="#/drift" class="nav-link" data-view="drift"><span class="nav-link-icon" aria-hidden="true">∿</span> Drift</a>
@@ -39,6 +41,7 @@
         <span id="workspace-switch"></span>
         <span id="ws-indicator" class="status-dot disconnected" aria-hidden="true"></span>
         <span id="ws-label">offline</span>
+        <button id="btn-guide" class="btn btn-ghost hidden" type="button">Guide</button>
         <button id="btn-forget-key" class="btn btn-ghost" type="button">Sign out</button>
       </div>
     </nav>
@@ -49,14 +52,15 @@
         <h1 id="key-title">Your AI agent did the wrong thing. Find the line that caused it.</h1>
         <p class="key-hint">For people who build agents that call tools. A trace shows what the agent did. Dexora shows why, by asking the model again without one part of the prompt at a time.</p>
         <ol class="key-steps">
-          <li><strong>Record.</strong> Add a few lines to your agent, or import from Langfuse.</li>
-          <li><strong>Ask Why?</strong> Pick the wrong step. You see the rule, memory or document behind it.</li>
-          <li><strong>Keep it fixed.</strong> Save the right decision as a test and run it before each release.</li>
+          <li><strong>Bring the wrong decision.</strong> Paste the prompt, or record your agent with a few lines of code.</li>
+          <li><strong>Ask Why?</strong> You see the rule, memory or document behind it.</li>
+          <li><strong>Fix it, and keep it fixed.</strong> Change the prompt here, see what the agent does now, and save it as a test.</li>
         </ol>
         <p id="key-message" class="notice notice-warning hidden" role="alert"></p>
         <div id="demo-entry" class="key-entry hidden">
           <button id="btn-demo-start" class="btn btn-primary" type="button">Start here: find a real mistake</button>
           <p class="key-hint">A customer asked for a call. The support agent sent an email. See which line made it do that. A recorded run of a real model, no account needed. Your copy is deleted after a day.</p>
+          <button id="btn-own-prompt" class="btn btn-secondary" type="button">Paste my own prompt, no install</button>
         </div>
         <a id="github-entry" class="btn btn-secondary hidden" href="/api/v1/auth/github">Use it on my own agent (GitHub sign-in)</a>
         <p id="github-hint" class="key-hint hidden">You get a private workspace. Dexora asks GitHub only for your public profile.</p>
@@ -240,6 +244,14 @@
         <div class="view-body">
           <h1 class="view-title" tabindex="-1">Connect</h1>
           <div id="connect-content" class="connect"></div>
+        </div>
+      </section>
+
+      <section id="view-start" class="view">
+        <div class="view-body">
+          <h1 class="view-title" tabindex="-1">Try a prompt</h1>
+          <p class="empty-hint">Paste the prompt of an agent that did something wrong. Dexora runs it once and shows what the model decides. Then ask Why? The example below has a mistake in it.</p>
+          <div id="start-content"></div>
         </div>
       </section>
 

@@ -28,6 +28,8 @@ class TestRequest(BaseModel):
     expect_args: dict[CleanStr, CleanStr] = Field(default_factory=dict, max_length=20)
     must_contain: CleanStr | None = Field(default=None, max_length=500)
     must_not_contain: CleanStr | None = Field(default=None, max_length=500)
+    # The repaired system prompt, in the place of the recorded one.
+    system: CleanStr | None = Field(default=None, min_length=1, max_length=100_000)
 
     @model_validator(mode="after")
     def _something_expected(self) -> Self:
@@ -36,6 +38,8 @@ class TestRequest(BaseModel):
             raise ValueError("say what the right decision is")
         if any(n < 0 for n in self.remove_parts):
             raise ValueError("parts are numbered from 0")
+        if self.system and self.remove_parts:
+            raise ValueError("give a system prompt or remove_parts, not both")
         return self
 
 
@@ -83,6 +87,7 @@ async def create_test(
             payload.name,
             payload.remove_parts,
             {k: v for k, v in expect.items() if v is not None},
+            payload.system,
         )
     except NotReplayable as exc:
         return error_response(400, "NOT_REPLAYABLE", str(exc))

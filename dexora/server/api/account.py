@@ -47,7 +47,6 @@ from dexora.server.core.auth import (
     identify,
     is_signup,
     require_admin,
-    require_owner,
     same_site,
 )
 from dexora.server.core.config import settings
@@ -144,7 +143,7 @@ async def session(request: Request) -> dict:
             "others": await workspaces.of_user(db, ctx.user_id) if ctx.user_id else [],
             "kind": "guest" if ctx.is_guest else "github" if is_signup(ctx.tenant_id) else "team",
             "model_key": dict(row) if row else None,
-            "can_store_model_key": bool(settings.secret_key) and not ctx.is_guest,
+            "can_store_model_key": bool(settings.secret_key),
             "checks": judge_ready() and await judge_key(db, ctx.tenant_id) is not None,
         },
         "providers": [{"id": k, "name": name} for k, (name, _) in PROVIDERS.items()],
@@ -334,6 +333,13 @@ async def demo_usage(request: Request, ctx: AuthContext = Depends(require_admin)
 # --- model key ----------------------------------------------------------------
 
 
+async def key_owner(ctx: AuthContext = Depends(require_admin)) -> AuthContext:
+    """Who may set the model key: the owner, or a guest, whose workspace is gone after a day."""
+    if not ctx.is_guest and ctx.role != "owner":
+        raise HTTPException(status_code=403, detail=NOT_OWNER)
+    return ctx
+
+
 class ModelKeyRequest(BaseModel):
     provider: str
     key: str = Field(min_length=8, max_length=512, pattern=r"^[\x21-\x7e]+$")
@@ -355,7 +361,7 @@ async def _accepted(provider: str, key: str) -> bool:
 @router.put("/model-key", response_model=None)
 @soft_endpoint
 async def put_model_key(
-    payload: ModelKeyRequest, request: Request, ctx: AuthContext = Depends(require_owner)
+    payload: ModelKeyRequest, request: Request, ctx: AuthContext = Depends(key_owner)
 ) -> Any:
     if payload.provider not in PROVIDERS:
         return error_response(422, "UNKNOWN_PROVIDER", "choose a provider from the list")
@@ -372,8 +378,6 @@ async def put_model_key(
 
 @router.delete("/model-key", status_code=204, response_model=None)
 @soft_endpoint
-async def delete_model_key(
-    request: Request, ctx: AuthContext = Depends(require_owner)
-) -> Response:
+async def delete_model_key(request: Request, ctx: AuthContext = Depends(key_owner)) -> Response:
     await request.app.state.db.execute("DELETE FROM model_keys WHERE tenant_id=$1", ctx.tenant_id)
     return Response(status_code=204)

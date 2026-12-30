@@ -6,6 +6,8 @@ import { byId, num, pick, show } from './dom.js';
 import { loadDrift, resetDrift } from './drift.js';
 import { loadHealth } from './health.js';
 import { loadConnect, resetConnect } from './connect.js';
+import { loadPlayground, resetPlayground } from './playground.js';
+import { closeTour, startTour } from './tour.js';
 import { loadTests, resetTests } from './tests.js';
 import { offerInvite, showSwitcher, takeInvite, waitingInvite } from './people.js';
 import { getCurrentView, handleRoute, leavePage, register } from './router.js';
@@ -33,9 +35,11 @@ register('#/drift', 'view-drift', 'drift', () => loadDrift());
 register('#/traces/:id', 'view-detail', 'traces', (p) => loadTraceDetail(p.id));
 register('#/attribution/:id', 'view-attribution', 'traces', (p) => loadAttribution(p.id));
 register('#/connect', 'view-keys', 'keys', () => loadConnect());
+register('#/start', 'view-start', 'start', () => loadPlayground());
 register('#/tests', 'view-tests', 'tests', () => loadTests());
 register('#/health', 'view-health', 'health', () => loadHealth());
 window.addEventListener('hashchange', () => {
+  closeTour();
   if (takeInvite()) boot();
   else if (api.isSignedIn()) handleRoute();
 });
@@ -47,7 +51,7 @@ function lock(message = '') {
   api.disconnectWs();
   leavePage();
   // Leave nothing readable behind for the next person at this browser.
-  [resetChecks, resetTraces, resetAttribution, resetTry, resetDrift, resetConnect, resetTests].forEach((reset) => reset());
+  [resetChecks, resetTraces, resetAttribution, resetTry, resetDrift, resetConnect, resetTests, resetPlayground, closeTour].forEach((reset) => reset());
   for (const id of ['filter-check-agent', 'filter-trace-agent']) byId(id).value = '';
   byId('filter-trace-failed').checked = false;
   document.querySelectorAll('dialog').forEach((d) => d.close());
@@ -136,6 +140,27 @@ for (const id of ['btn-demo-start', 'btn-demo-run']) {
 }
 onDemo(runDemo);
 
+/** The guide needs the demo on the screen. */
+byId('btn-guide').addEventListener('click', async (e) => {
+  await runDemo(e.currentTarget);
+  setTimeout(startTour, 900);
+});
+
+/** Own prompt without an account: the demo makes the workspace, for a day. */
+byId('btn-own-prompt').addEventListener('click', async (e) => {
+  const button = e.currentTarget;
+  button.disabled = true;
+  try {
+    if (!api.isSignedIn()) { await api.runDemo(); await api.loadSession(); }
+    history.replaceState(null, '', '#/start');
+    unlock();
+  } catch (err) {
+    showKeyMessage(err.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 /** Older versions accepted ?api_key=. URLs end up in history and logs, so drop it unread. */
 function stripKeyFromUrl() {
   const url = new URL(window.location.href);
@@ -218,6 +243,7 @@ async function boot(message) {
   }
   show(byId('demo-entry'), Boolean(ways.demo));
   show(byId('btn-demo-run'), Boolean(ways.demo));
+  show(byId('btn-guide'), Boolean(ways.demo));
   for (const id of ['github-entry', 'github-hint', 'guest-signin']) show(byId(id), Boolean(ways.github));
   byId('key-entry').open = !ways.demo && !ways.github;
   // Cookies belong to the API's own address, so both links go there.

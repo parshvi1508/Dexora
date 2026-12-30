@@ -58,10 +58,25 @@ TOOLS = [
 
 
 async def run_agent(client: Any) -> dict:
-    """Ask the model once and return the finished trace. Raises ChatError."""
-    model, params = settings.xai_llm_model, {"temperature": 0.0, "tool_choice": "required"}
-    messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": REQUEST}]
-    answer = await client.chat(model, messages, TOOLS, params)
+    """The demo agent, once. Raises ChatError."""
+    params = {"temperature": 0.0, "tool_choice": "required"}
+    return await run_once(
+        client, "demo-support-agent", settings.xai_llm_model, SYSTEM, REQUEST, TOOLS, params
+    )
+
+
+async def run_once(
+    client: Any,
+    agent: str,
+    model: str,
+    system: str,
+    request: str,
+    tools: list[dict],
+    params: dict,
+) -> dict:
+    """Ask the model once and return the finished trace. Tools are not called. Raises ChatError."""
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": request}]
+    answer = await client.chat(model, messages, tools, params)
     ended = datetime.now(UTC)
     # Waiting for a rate limit of the free model is not part of the run.
     started = ended - timedelta(seconds=answer.get("seconds") or 0)
@@ -79,17 +94,17 @@ async def run_agent(client: Any) -> dict:
 
     return {
         "id": str(uuid4()),
-        "agent_name": "demo-support-agent",
+        "agent_name": agent,
         "status": "completed",
         "started_at": started,
         "ended_at": ended,
         "model_used": model,
         "total_tokens": tokens or 0,
-        "metadata": {"question": REQUEST, "note": "The tools of the demo contact nobody."},
+        "metadata": {"question": request, "note": "No tool was really called."},
         "spans": [
-            span(root, "chain", "support_agent", {"request": REQUEST}, {"result": chose}),
+            span(root, "chain", agent, {"request": request}, {"result": chose}),
             span(step, "llm_call", "choose_tool",
-                 {"messages": messages, "tools": TOOLS, "params": params},
+                 {"messages": messages, "tools": tools, "params": params},
                  {"response": text, "tool_calls": calls}, model=model, tokens_used=tokens),
             *(
                 span(str(uuid4()), "tool_call", c["name"], {"args": c["args"]},

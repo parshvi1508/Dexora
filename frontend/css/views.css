@@ -593,3 +593,27 @@ details.attr-panel > summary { cursor: pointer; font-weight: 600; }
   .brand-sub, #ws-label { display: none; }
   #workspace-switch select { max-width: 7rem; }
 }
+
+/* ═══════════════════════════════════════
+   GUIDE
+   ═══════════════════════════════════════ */
+
+.tour-card {
+  position: fixed;
+  right: 1.25rem;
+  bottom: 1.25rem;
+  z-index: 900;
+  width: min(360px, calc(100vw - 2rem));
+  padding: 1.1rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--accent-cyan);
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.tour-card h2 { font-size: 1rem; }
+.tour-card p { font-size: 0.88rem; }
+.tour-target { outline: 2px solid var(--accent-cyan); outline-offset: 4px; border-radius: var(--radius-sm); }
+.why-fix { margin-top: 1rem; display: flex; flex-direction: column; gap: 0.6rem; }

@@ -223,6 +223,7 @@ def create_app() -> FastAPI:
     from dexora.server.api.kaggle import router as kaggle_router
     from dexora.server.api.keys import router as keys_router
     from dexora.server.api.observability import router as observability_router
+    from dexora.server.api.playground import router as playground_router
     from dexora.server.api.replay import router as replay_router
     from dexora.server.api.router import router as inference_router
     from dexora.server.api.tests import router as tests_router
@@ -233,6 +234,7 @@ def create_app() -> FastAPI:
     app.include_router(workspace_router, prefix="/api/v1", tags=["workspace"])
     app.include_router(imports_router, prefix="/api/v1", tags=["import"])
     app.include_router(tests_router, prefix="/api/v1", tags=["tests"])
+    app.include_router(playground_router, prefix="/api/v1", tags=["playground"])
     app.include_router(checks_router, prefix="/api/v1", tags=["checks"])
     app.include_router(keys_router, prefix="/api/v1", tags=["keys"])
     app.include_router(kaggle_router, prefix="/api/v1", tags=["kaggle"])

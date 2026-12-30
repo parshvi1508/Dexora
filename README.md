@@ -10,8 +10,9 @@ Example: a support agent sends an email to a customer who asked for a phone call
 
 | Page | What it answers |
 |---|---|
+| Try a prompt | What does the model decide with this prompt? No install needed. |
 | Runs | What did the agent do, step by step? |
-| Why? | Which part of the prompt made it decide that, and what happens without it? |
+| Why? | Which part of the prompt made it decide that, and does a changed prompt fix it? |
 | Tests | Does a decision you fixed stay right? |
 | Drift | Does it still use its tools as it did before? |
 | Checks | Which claims in an answer do the retrieved documents not support? |
@@ -177,7 +178,7 @@ On the **Connect** page, choose your Langfuse region and enter the public and se
 
 ## Keep a decision right
 
-When **Why?** found a cause, choose **Keep this as a test** and say what the right decision is. The test repeats the call without that part three times and passes only when every run is right.
+Under the cause, **Fix it** repeats the step three times with a prompt you change. When the decision is right, choose **Keep your new prompt as a test**. Or choose **Keep this as a test** to save the call without the cause. A test repeats the saved call three times and passes only when every run is right.
 
 ```bash
 export DEXORA_ENDPOINT=http://localhost:8000
@@ -315,7 +316,7 @@ Set these in `.env`, then run `docker compose up -d` again. [.env.example](https
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | empty | Sign in with GitHub. See [DEPLOYMENT.md](https://github.com/parshvi1508/Dexora/blob/master/DEPLOYMENT.md) |
 | `SECRET_KEY` | empty | Encrypts the model keys that workspaces save |
 | `WORKSPACE_CALLS_PER_DAY` | `2000` | Model calls one workspace may repeat in a day. `0` means no limit |
-| `DEMO_CALLS_PER_DAY` | `0` | Model calls visitors may spend on the demo. `0` hides it |
+| `DEMO_CALLS_PER_DAY` | `0` | Model calls visitors may spend on the demo and on their own prompts. `0` hides it |
 | `AUTO_ATTRIBUTION_ENABLED` | `false` | Explain failed runs, and some others, of teams that use keys. A workspace can turn on its failed runs by itself on the **Connect** page |
 | `DRIFT_MIN_SAMPLES` | `20` | Runs a drift baseline needs |
 | `JUDGE_ENABLED` | `false` | Check answers. Sends their text to `JUDGE_API_URL` |
@@ -336,6 +337,7 @@ Set these in `.env`, then run `docker compose up -d` again. [.env.example](https
 - The SDK redacts common patterns such as email addresses and API keys before sending. It misses things. Do not send text you may not store.
 - PAN, Aadhaar (written in groups of four, or after the word Aadhaar) and common UPI ids are redacted. Names, postal addresses, dates of birth and IP addresses are not.
 - To replace the admin key, change `DEXORA_ADMIN_KEY` and restart. The old one stops working.
+- With the demo switched on, visitors can run short prompts of their own on your model key, inside `DEMO_CALLS_PER_DAY`. Set it to `0` to stop that.
 - Model keys of workspaces are encrypted. Traces are stored in plain text in Postgres. You can delete one in the UI, or set `RETENTION_DAYS`.
 
 ## Problems

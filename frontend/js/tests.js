@@ -20,7 +20,7 @@ export async function loadTests() {
       ? [...tests.map((t) => card(t, active)), api.getWorkspace()?.kind === 'guest' ? '' : ciHelp()]
       : [h('div', { class: 'empty-state' },
         h('p', {}, 'No tests yet.'),
-        h('p', { class: 'empty-hint' }, 'Open a run, ask Why? on a step, and keep the cause as a test.'))]));
+        h('p', { class: 'empty-hint' }, 'Open a run, ask Why? on a step, fix the prompt, and keep the right decision as a test.'))]));
   } catch (err) {
     if (active()) box.replaceChildren(errorState(`Could not load the tests: ${err.message}`, loadTests));
   }
@@ -90,17 +90,18 @@ function ciHelp() {
 }
 
 /** Offered under a cause: save the step without it, and what the right decision is. */
-export function testForm(spanId, causes, result, active) {
+export function testForm(spanId, causes, result, active, system = null) {
+  const prefix = system ? 'fix' : 'test'; // both forms can be on the page
   const tools = list(result?.example?.tools).map(str);
   const args = list(result?.changes).filter((c) => c.to !== null && typeof c.to !== 'object').map((c, n) => ({
     name: str(c.argument),
-    input: h('input', { type: 'text', id: `test-arg-${n}`, class: 'input-field', maxlength: '500', autocomplete: 'off', value: String(c.to) }),
+    input: h('input', { type: 'text', id: `${prefix}-arg-${n}`, class: 'input-field', maxlength: '500', autocomplete: 'off', value: String(c.to) }),
   }));
-  const name = h('input', { type: 'text', id: 'test-name', class: 'input-field', maxlength: '200', required: true, autocomplete: 'off', value: tools.length ? `Must call ${tools.join(', ')}` : '' });
-  const right = h('input', { type: 'text', id: 'test-right', class: 'input-field', maxlength: '500', required: true, autocomplete: 'off', value: tools.join(', ') });
+  const name = h('input', { type: 'text', id: `${prefix}-name`, class: 'input-field', maxlength: '200', required: true, autocomplete: 'off', value: tools.length ? `Must call ${tools.join(', ')}` : '' });
+  const right = h('input', { type: 'text', id: `${prefix}-right`, class: 'input-field', maxlength: '500', required: true, autocomplete: 'off', value: tools.join(', ') });
   const error = h('p', { class: 'cf-error hidden', role: 'alert' });
   const button = h('button', { class: 'btn btn-secondary', type: 'submit' }, 'Save test');
-  const box = h('details', { class: 'why-rest' }, h('summary', {}, 'Keep this as a test'),
+  const box = h('details', { class: 'why-rest why-test' }, h('summary', {}, system ? 'Keep your new prompt as a test' : 'Keep this as a test'),
     h('form', {
       class: 'try-form',
       onSubmit: async (e) => {
@@ -108,6 +109,7 @@ export function testForm(spanId, causes, result, active) {
         button.disabled = true;
         const wanted = right.value.trim();
         const body = { span_id: spanId, name: name.value.trim(), remove_parts: causes.map((p) => p.index) };
+        if (system) body.system = system;
         if (tools.length) body.expect_tools = wanted.split(',').map((t) => t.trim()).filter(Boolean);
         else body.must_contain = wanted;
         const typed = args.map((a) => [a.name, a.input.value.trim()]).filter(([, value]) => value);
@@ -122,9 +124,10 @@ export function testForm(spanId, causes, result, active) {
         }
       },
     },
-    h('p', {}, 'Saves this step with your question but without the instructions, memories or documents that caused it. The test fails when the decision is not the right one.'),
-    h('label', { for: 'test-name' }, 'Name'), name,
-    h('label', { for: 'test-right' }, tools.length ? 'The right tool (several: separate with commas)' : 'The right answer contains'), right,
+    h('p', {}, system ? 'Saves this step with your new prompt. The test fails when the decision is not the right one.'
+      : 'Saves this step with your question but without the instructions, memories or documents that caused it. The test fails when the decision is not the right one.'),
+    h('label', { for: name.id }, 'Name'), name,
+    h('label', { for: right.id }, tools.length ? 'The right tool (several: separate with commas)' : 'The right answer contains'), right,
     args.map((a) => [h('label', { for: a.input.id }, `The right ${a.name} (empty: any)`), a.input]),
     h('div', { class: 'try-actions' }, button), error));
   return box;

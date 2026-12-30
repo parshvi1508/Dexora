@@ -131,6 +131,11 @@ export const saveModelKey = (body) => request('/model-key', { method: 'PUT', bod
 export const removeModelKey = () => request('/model-key', { method: 'DELETE', mayBeForbidden: true });
 export const getImportOptions = () => request('/import/langfuse', { mayBeForbidden: true });
 export const importLangfuse = (body) => request('/import/langfuse', { method: 'POST', body: JSON.stringify(body), mayBeForbidden: true });
+export const getPlayground = () => request('/playground');
+export const runPrompt = (body) => request('/playground', { method: 'POST', body: JSON.stringify(body) });
+export const getSystem = (spanId) => request(`/spans/${id(spanId)}/system`);
+export const trySystem = (spanId, system) =>
+  request('/attribution/try-system', { method: 'POST', body: JSON.stringify({ span_id: spanId, system }) });
 export const listTests = () => request('/tests');
 export const createTest = (body) => request('/tests', { method: 'POST', body: JSON.stringify(body) });
 export const runTest = (testId) => request(`/tests/${id(testId)}/run`, { method: 'POST' });

@@ -1,11 +1,13 @@
 import * as api from './api.js';
 import { toast } from './components.js';
 import { byId, errorState, h, isUuid, loadingState, num, pick, str, timeEl } from './dom.js';
+import { fixPanel } from './playground.js';
 import { testForm } from './tests.js';
+import { offerTour } from './tour.js';
 import { stillHere } from './router.js';
 
 const POLL_MS = 3000;
-const MAX_POLLS = 60;
+const MAX_POLLS = 120; // a free model key allows about ten calls a minute
 const RISKS = {
   memory_override: 'Retrieved text decided this, and the question did not matter.',
   high: 'Retrieved text mattered more than the question.',
@@ -111,6 +113,7 @@ export function loadAttribution(spanId) {
       polls = 0;
       oldId = attempt(found);
       box.replaceChildren(render(spanId, found, compute, active));
+      if (found.details?.recorded_demo) setTimeout(() => { if (active()) offerTour(); }, 600); // the prompt has loaded by then
     } else if (polls && !computing) {
       polls = 0;
       box.replaceChildren(errorState('The computation stopped without a result, for example because the server restarted.', compute));
@@ -124,7 +127,7 @@ export function loadAttribution(spanId) {
   }
 
   async function compute() {
-    box.replaceChildren(loadingState('Repeating the call without each part. This can take a minute...'));
+    box.replaceChildren(loadingState('Repeating the call without each part. A free model key allows about 10 calls a minute, so this can take 2 to 5 minutes. You can leave this page and come back.'));
     try {
       await api.triggerAttribution(spanId);
       if (!active()) return;
@@ -245,6 +248,7 @@ function render(spanId, attr, compute, active) {
         members.map((p) => h('blockquote', { class: 'wrap' }, p.text)),
         outcome(together)),
       causes.map((p) => partCard(spanId, p, active)),
+      fixPanel(spanId, blamed.map((p) => str(p.text)), active),
       blamed.length > 0 && testForm(spanId, blamed, single[0] || together, active),
       details.status === 'not_sure' && h('div', { class: 'notice notice-warning', role: 'status' },
         h('h3', {}, 'Not sure'),

@@ -71,7 +71,9 @@ function emptyTraces() {
       h('li', {}, 'Connect your agent, or run our small example.'),
       h('li', {}, 'Open its run here and pick the step where it decided wrong.'),
       h('li', {}, 'Press Why? to see what caused it, then keep the right decision as a test.')),
-    h('p', {}, h('a', { class: 'btn btn-primary', href: '#/connect' }, 'Step 1: connect an agent')));
+    h('p', { class: 'try-actions' },
+      h('a', { class: 'btn btn-primary', href: '#/start' }, 'Try a prompt now, no install'),
+      h('a', { class: 'btn btn-secondary', href: '#/connect' }, 'Connect an agent')));
 }
 
 function traceRow(t) {

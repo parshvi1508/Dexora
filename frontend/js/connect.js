@@ -2,6 +2,7 @@ import * as api from './api.js';
 import { confirmDialog, toast } from './components.js';
 import { byId, codeBlock, h, num, saveJson, str } from './dom.js';
 import { loadKeys } from './keys.js';
+import { modelKeyForm } from './modelkey.js';
 import { mountPeople } from './people.js';
 import { recordSteps, resetRecord } from './record.js';
 import { stillHere } from './router.js';
@@ -97,41 +98,17 @@ function modelKey(space, active) {
   if (!space.can_store_model_key) {
     return h('p', {}, 'Why? uses the model endpoint of this server. To store a key per team, its operator sets SECRET_KEY.');
   }
-  const provider = h('select', { id: 'model-provider', class: 'input-field' },
-    api.getProviders().map((p) => h('option', { value: p.id, selected: p.id === own?.provider }, p.name)));
-  const key = h('input', { type: 'password', id: 'model-key', class: 'input-field', required: true, minlength: '8', maxlength: '512', autocomplete: 'off', spellcheck: 'false' });
-  const error = h('p', { class: 'cf-error hidden', role: 'alert' });
-  const button = h('button', { class: 'btn btn-primary', type: 'submit' }, own ? 'Replace key' : 'Save key');
   return h('div', {},
     h('p', {}, 'Why? repeats the call on the model your agent used, so choose the provider your agent uses. The calls are billed to this key. It is stored encrypted and never shown again.'),
     own && h('p', { role: 'status' }, h('span', { class: 'badge badge-success' }, 'saved'), ` ${str(own.provider)} key ending in ${str(own.key_hint)}`),
     !own && space.kind === 'team' && h('p', { class: 'why-meta' }, 'Without one, the model endpoint of this server is used.'),
-    h('form', {
-      class: 'try-form',
-      onSubmit: async (e) => {
-        e.preventDefault();
-        button.disabled = true;
-        try {
-          await api.saveModelKey({ provider: provider.value, key: key.value.trim() });
-          toast('Model key saved', 'success');
-          await refresh(active);
-        } catch (err) {
-          error.textContent = err.message;
-          error.classList.remove('hidden');
-          button.disabled = false;
-        }
+    modelKeyForm(() => refresh(active), own && h('button', {
+      class: 'btn btn-ghost', type: 'button',
+      onClick: async (e) => {
+        e.currentTarget.disabled = true;
+        try { await api.removeModelKey(); await refresh(active); } catch (err) { toast(err.message, 'error'); }
       },
-    },
-    h('label', { for: 'model-provider' }, 'Provider'), provider,
-    h('label', { for: 'model-key' }, 'API key'), key,
-    h('div', { class: 'try-actions' }, button,
-      own && h('button', {
-        class: 'btn btn-ghost', type: 'button',
-        onClick: async (e) => {
-          e.currentTarget.disabled = true;
-          try { await api.removeModelKey(); await refresh(active); } catch (err) { toast(err.message, 'error'); }
-        },
-      }, 'Remove key')), error));
+    }, 'Remove key')));
 }
 
 function langfuse(active) {

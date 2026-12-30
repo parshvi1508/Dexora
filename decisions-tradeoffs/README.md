@@ -60,3 +60,4 @@ The numbers 038 to 062 were set aside for decisions that were never written as f
 | [ADR-075](ADR-075-one-queue-for-explanations.md) | One queue for explanations, and Redis Streams in front of it | Holds |
 | [ADR-076](ADR-076-same-answer-and-wording.md) | Other words are not another decision | Holds |
 | [ADR-077](ADR-077-what-dexora-is-for.md) | For agents that act, through the coding agent | Holds |
+| [ADR-078](ADR-078-try-a-prompt.md) | Try and fix a prompt on the page | Holds |

@@ -898,7 +898,7 @@ async def what_if(
         return None
     removed = await numbered_parts(db, call, span_id, remove)
     async with paid(db, call) as ready:
-        result = await _compare(ready, without(call.messages, removed), call.model)
+        result = await compare(ready, without(call.messages, removed), call.model)
     return {"span_id": str(span_id), "removed": [asdict(p) for p in removed], **result}
 
 
@@ -910,11 +910,11 @@ async def try_model(
     if call is None:
         return None
     async with paid(db, call) as ready:
-        result = await _compare(ready, call.messages, model)
+        result = await compare(ready, call.messages, model)
     return {"span_id": str(span_id), "recorded_model": call.model, **result}
 
 
-async def _compare(call: Call, messages: list[dict], model: str) -> dict[str, Any]:
+async def compare(call: Call, messages: list[dict], model: str) -> dict[str, Any]:
     if not (call.client or _llm).configured:
         raise NotReplayable("No model endpoint is configured. Set XAI_LLM_API_KEY on the server.")
     runs = await _repeat(call, messages, RUNS, model)

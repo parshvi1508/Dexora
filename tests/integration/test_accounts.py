@@ -201,7 +201,7 @@ async def test_a_visitor_goes_from_the_button_to_the_cause_and_a_test(
     assert made.status_code == 201, made.text
     span = made.json()["span_id"]
     space = (await visitor.get("/api/v1/auth/session")).json()["workspace"]
-    assert (space["kind"], space["can_store_model_key"]) == ("guest", False)
+    assert (space["kind"], space["can_store_model_key"]) == ("guest", True)
 
     cost = (await visitor.get(f"/api/v1/spans/{span}/attribution/cost")).json()
     assert (cost["possible"], cost["paid_by"], cost["decision"]["tools"]) == (
@@ -337,8 +337,6 @@ async def test_a_guest_cannot_record_import_or_make_keys(
         ("/import/langfuse", lf),
     ):
         assert (await visitor.post(f"/api/v1{path}", json=body)).status_code == 403, path
-    resp = await visitor.put("/api/v1/model-key", json={"provider": "groq", "key": "k" * 20})
-    assert resp.status_code == 403
 
 
 async def test_a_demo_run_cannot_be_rewritten(

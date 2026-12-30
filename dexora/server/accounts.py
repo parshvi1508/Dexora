@@ -26,6 +26,7 @@ DEMO_CALLS = "demo_calls"
 REPLAY_CALLS = "replay_calls"
 INGEST_BYTES = "ingest_bytes"
 GUESTS = "guests"
+FREE_CHARS = 3000  # of a prompt that a visitor wrote, when the server pays for it
 GUESTS_PER_DAY = 2000  # each holds one small run, for a day
 
 # A fixed list: with a free address, a stranger could make this server call internal hosts.

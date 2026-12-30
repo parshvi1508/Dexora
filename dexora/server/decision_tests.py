@@ -7,6 +7,7 @@ from typing import Any
 
 import orjson
 
+from dexora.server.accounts import FREE_CHARS
 from dexora.server.core.blob import BlobStore
 from dexora.server.core.db import DatabasePool
 from dexora.server.core.jsonsafe import clean_json, loads
@@ -16,6 +17,7 @@ from dexora.server.engines.why import (
     Call,
     NotReplayable,
     _repeat,
+    compare,
     load_call,
     numbered_parts,
     paid,
@@ -60,6 +62,17 @@ def with_system(messages: list[dict], system: str) -> list[dict]:
     return [{"role": "system", "content": system}, *rest]
 
 
+def system_of(messages: list[dict]) -> str | None:
+    texts = [m["content"] for m in messages if m["role"] == "system"]
+    return "\n\n".join(texts) if texts and all(isinstance(t, str) for t in texts) else None
+
+
+async def try_system(db: DatabasePool, call: Call, system: str) -> dict:
+    """Repeat a step with another system prompt. Raises NotReplayable."""
+    async with paid(db, call) as ready:
+        return await compare(ready, with_system(call.messages, system), call.model)
+
+
 async def save_test(
     db: DatabasePool,
     blob: BlobStore | None,
@@ -68,15 +81,21 @@ async def save_test(
     name: str,
     remove: list[int],
     expect: dict,
+    system: str | None = None,
 ) -> uuid.UUID | None:
-    """Store the call of a step without some parts. None when the workspace is full."""
+    """Store the call of a step, without some parts or with another system prompt.
+
+    None when the workspace is full."""
     call = await load_call(db, blob, span_id)
     if call is None:
         raise NotReplayable("This step does not exist.")
+    if system and call.is_demo and len(system) > FREE_CHARS:
+        raise NotReplayable(f"In the demo, a prompt may have {FREE_CHARS} characters.")
     removed = await numbered_parts(db, call, span_id, remove)
+    messages = with_system(call.messages, system) if system else call.messages
     stored = {
         "model": call.model,
-        "messages": without(call.messages, removed),
+        "messages": without(messages, removed),
         "tools": call.tools,
         "params": call.params,
     }
