@@ -55,7 +55,12 @@ function lock(message = '') {
 function unlock() {
   document.body.classList.remove('locked');
   showKeyMessage('');
-  show(byId('guest-bar'), api.getWorkspace()?.kind === 'guest');
+  const guest = api.getWorkspace()?.kind === 'guest';
+  show(byId('guest-bar'), guest);
+  // The demo has one recorded run and no keys, so these pages have nothing to offer a guest.
+  for (const link of document.querySelectorAll('.nav-link')) {
+    show(link, !guest || !['drift', 'checks', 'try', 'keys'].includes(link.dataset.view));
+  }
   api.connectWs();
   handleRoute();
 }

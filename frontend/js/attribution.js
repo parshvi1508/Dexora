@@ -44,8 +44,22 @@ export function resetAttribution() {
 
 const list = (value) => (Array.isArray(value) ? value : []);
 
-const shown = (value) => (value === null || value === undefined ? 'nothing'
-  : typeof value === 'object' ? JSON.stringify(value) : String(value));
+const MAX_SHOWN = 90; // an argument can be a whole email, which would hide the answer below it
+
+function shown(value) {
+  if (value === null || value === undefined) return 'nothing';
+  const text = (typeof value === 'object' ? JSON.stringify(value) : String(value)).replace(/\s+/g, ' ');
+  return text.length > MAX_SHOWN ? `${text.slice(0, MAX_SHOWN).trimEnd()}…` : text;
+}
+
+/** The complete arguments, when the line above had to shorten one. */
+function fullArguments(decision) {
+  const calls = list(decision?.calls);
+  if (!calls.some((c) => Object.values(c.args && typeof c.args === 'object' ? c.args : {}).some((v) => shown(v).endsWith('…')))) return null;
+  return h('details', { class: 'why-rest' }, h('summary', {}, 'All arguments'),
+    calls.map((c) => Object.entries(c.args || {}).map(([name, value]) =>
+      h('p', { class: 'wrap why-run' }, h('strong', {}, `${name}: `), str(value)))));
+}
 
 function callText(call) {
   const args = call.args && typeof call.args === 'object' ? Object.entries(call.args) : [];
@@ -199,7 +213,9 @@ function render(spanId, attr, compute, active) {
   const blamed = single.length ? single : members; // what a test leaves out: never the question
   const decided = h('section', { class: 'attr-panel why-decision' },
     h('h2', {}, 'Decision'),
+    parts.filter(asked).map((p) => h('p', { class: 'why-meta wrap' }, `Asked: ${str(p.text)}`)),
     h('p', { class: 'why-decision-text wrap' }, decisionText(details.decision)),
+    fullArguments(details.decision),
     h('p', { class: 'why-meta' }, `Model: ${str(details.model)}. ${repeated(details)}`),
     saved && h('p', { class: 'why-meta' }, 'A real run of the demo agent, recorded ', timeEl(attr.computed_at), '.'),
     again || h('button', { class: 'btn btn-secondary', type: 'button', onClick: (e) => openDemo(e.currentTarget, true) }, 'Run it live now'));
