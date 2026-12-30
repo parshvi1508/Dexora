@@ -170,6 +170,10 @@ def summary(cases: list[dict], done: dict[str, dict], model: str) -> dict:
             f: {k: rate(k, f) for k in ("why", "text_overlap")}
             for f in ("memory", "rule", "document")
         },
+        # Parts that nobody planted, blamed as well. The score above does not show them.
+        "cases_with_other_parts_blamed": sum(
+            any(c["planted"] not in text for text in r["blamed"]) for c, r in scored
+        ),
         "gate": found is not None and found > 0.7 and found > (rate("text_overlap") or 0),
     }
 

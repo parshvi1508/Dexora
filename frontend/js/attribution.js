@@ -206,7 +206,8 @@ function render(spanId, attr, compute, active) {
   const asked = (p) => p.kind === 'question';
   const causes = parts.filter((p) => p.changed).sort((a, b) => asked(a) - asked(b) || num(b.effect) - num(a.effect));
   const unsure = parts.filter((p) => p.unsure && !p.changed);
-  const rest = parts.filter((p) => !p.changed && !p.unsure);
+  const wording = parts.filter((p) => p.wording);
+  const rest = parts.filter((p) => !p.changed && !p.unsure && !p.wording);
   const together = details.together?.changed ? details.together : null;
   const members = list(together?.parts).map((n) => parts[n]).filter(Boolean);
   const single = causes.filter((p) => !asked(p));
@@ -256,6 +257,10 @@ function render(spanId, attr, compute, active) {
     unsure.length > 0 && h('section', {},
       h('h2', { class: 'why-heading' }, 'May matter, not proven'),
       unsure.map((p) => partCard(spanId, p, active))),
+    wording.length > 0 && h('details', { class: 'why-rest' },
+      h('summary', {}, `${wording.length} ${wording.length === 1 ? 'part' : 'parts'} that changed only the wording`),
+      h('p', { class: 'why-meta' }, 'Without them the agent does the same, but writes the message in other words.'),
+      wording.map((p) => partCard(spanId, p, active))),
     rest.length > 0 && h('details', { class: 'why-rest' },
       h('summary', {}, `${rest.length} ${rest.length === 1 ? 'part' : 'parts'} that did not change it`),
       rest.map((p) => partCard(spanId, p, active))));
@@ -283,7 +288,7 @@ function partCard(spanId, part, active) {
       tested && (part.changed || part.unsure) && h('span', { class: 'badge badge-warning' }, `changed ${num(part.changed_runs)} of ${num(part.runs)} runs`)),
     h('blockquote', { class: 'wrap' }, part.text),
     list(part.focus).length > 0 && h('p', { class: 'why-outcome wrap' }, h('strong', {}, 'It comes down to: '), list(part.focus).join(' … ')),
-    part.changed || part.unsure ? outcome(part) : !tested && h('p', { class: 'why-meta' }, 'Not tested.'),
+    part.changed || part.unsure || part.wording ? outcome(part) : !tested && h('p', { class: 'why-meta' }, 'Not tested.'),
     h('button', { class: 'btn btn-ghost', type: 'button', onClick: (e) => whatIf(spanId, part, box, e.currentTarget, active) }, 'Try without it, 3 runs'),
     box);
 }

@@ -53,8 +53,9 @@ The numbers 038 to 062 were set aside for decisions that were never written as f
 | [ADR-068](ADR-068-replay-on-the-same-model.md) | Why? repeats the call on the same model | Updated by ADR-071 |
 | [ADR-069](ADR-069-github-sign-in-and-guest-demo.md) | GitHub sign-in, sessions as expiring keys, and a guest demo | Updated by ADR-074 |
 | [ADR-070](ADR-070-hosting-render-neon-upstash.md) | Hosting on Render, Neon and Upstash | Holds |
-| [ADR-071](ADR-071-blame-only-beyond-chance.md) | Blame a part only when chance is an unlikely reason | Holds |
+| [ADR-071](ADR-071-blame-only-beyond-chance.md) | Blame a part only when chance is an unlikely reason | Updated by ADR-076 |
 | [ADR-072](ADR-072-sentences-and-focus.md) | Split at sentences, then narrow a cause down | Holds |
 | [ADR-073](ADR-073-remove-the-first-engine.md) | Remove the first attribution engine and unused files | Holds |
 | [ADR-074](ADR-074-shared-workspaces.md) | Shared workspaces with invites and three roles | Holds |
 | [ADR-075](ADR-075-one-queue-for-explanations.md) | One queue for explanations, and Redis Streams in front of it | Holds |
+| [ADR-076](ADR-076-same-answer-and-wording.md) | Other words are not another decision | Holds |
