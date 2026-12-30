@@ -7,7 +7,7 @@ Two things are measured: whether **Why?** names the real cause, and whether **Ch
 | Test | Result | State |
 |---|---|---|
 | Planted causes, 30 prompts written for this test | Why? 97%, word matching 57% | Complete |
-| Public questions about documents (HotpotQA) | Why? 70%, word matching **81%** | Older engine. The new run is not finished |
+| Public questions about documents (HotpotQA) | Why? 52%, word matching **73%** | 192 of 200. The other 8 could not be measured |
 | Support conversations from tau-bench | The decision changes without the blamed part: Why? 91%, asking the model for its reason 58% | Complete |
 | Checks (RAGTruth) | 4 of 5 alarms were false | Partial run, 68 of 900 |
 
@@ -44,7 +44,21 @@ It sends the made-up calls to `XAI_LLM_API_URL`, about 20 to 30 per case with a 
 
 ## Why? on a public dataset
 
-**No result for the current engine yet.** Do not quote the run below for it.
+**Dexora loses this test.** Commit `7c1f74d`, 31 December 2026, `gpt-oss:20b` with Ollama on two Kaggle T4 GPUs. The run tried all 200 questions. 192 finished: 70 answers did not match the expected one, 1 question could not be split into its paragraphs, and 121 were scored.
+
+| A marked paragraph comes first | Why? | Plain text overlap | Chance |
+|---|---|---|---|
+| All scored answers (121) | 52% | **73%** | 20% |
+| Only questions the model cannot answer without the paragraphs (75) | 70% | **81%** | 20% |
+| Only where **Why?** blamed a paragraph (84) | 74% | **81%** | 20% |
+
+- **Plain text overlap won**, by 21 points (95% interval 12 to 30). On the questions that need the paragraphs it won by 11 points (1 to 21).
+- **8 questions have no result.** The run tried them, but some of the model calls they need did not finish. They cannot change who wins: with all 8 in its favour, **Why?** would get 55%, and with all 8 against it, plain text overlap would still get 68%.
+- **The score of Why? fell from 70% to 52%** since the older engine below. The new engine asks for more evidence before it blames a paragraph, so it names fewer of them. That did not make its picks cleaner here: 50% of the paragraphs it blamed were marked, against 49% before. The two runs scored different answers, so the difference is not exact.
+- **The marks say where the answer stands, not what caused it.** Without the paragraphs that **Why?** blamed, the answer changed in 85% of new runs. Without the one that plain text overlap picked, it changed in 31%. The other paragraphs often still held the answer. This comparison favours **Why?**, which may leave out several paragraphs at once.
+- If you want to know which paragraph an answer was copied from, match the words. It is better and costs nothing.
+
+### The engine before it
 
 Commit `fd0c8f7`, before ADR-071, 30 December 2026, `gpt-oss:20b` with Ollama on two Kaggle T4 GPUs, 94 minutes. All 200 questions ran, 64 answers did not match the expected one, 136 were scored:
 
@@ -54,7 +68,7 @@ Commit `fd0c8f7`, before ADR-071, 30 December 2026, `gpt-oss:20b` with Ollama on
 | Only where **Why?** blamed a paragraph (110) | 86% | 83% | 20% |
 
 - **Plain text overlap won**, by 11 points (95% interval 3 to 20). A short answer copied from a paragraph is easy to find by its words, and that needs no model calls.
-- In 26 of the 136, **Why?** blamed no paragraph. Either the model knew the answer anyway, or several paragraphs each sufficed. This run cannot tell them apart, so the benchmark now asks each question without any paragraph too.
+- In 26 of the 136, **Why?** blamed no paragraph. Either the model knew the answer anyway, or several paragraphs each sufficed. This run could not tell them apart, so the benchmark now asks each question without any paragraph too.
 - Of all paragraphs **Why?** blamed, 49% were marked. A likely reason, not yet confirmed: an answer in other words, such as "Bowie" for "David Bowie", counted as a changed answer. The engine no longer does that.
 
 `hotpot.py` uses [HotpotQA](https://hotpotqa.github.io) (distractor setting, validation split). Each question comes with 10 Wikipedia paragraphs, and annotators marked the 2 that hold the answer. The model answers from the paragraphs, and the paragraph **Why?** puts first should be a marked one. If several share first place, the score is the share of marked ones among them. When paragraphs decide only together, they share first place (`only_together` counts these cases).
