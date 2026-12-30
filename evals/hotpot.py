@@ -9,18 +9,17 @@ Run it again to continue after a stop. The dataset is CC BY-SA 4.0 and is not st
 
 from __future__ import annotations
 
-import argparse
 import asyncio
-import json
 import random
 import re
-from pathlib import Path
+from dataclasses import replace
 
 import httpx
 
 from dexora.server.engines import why
 from dexora.server.engines.decisions import Reference
 from dexora.server.engines.why import Call, Decision, NotReplayable, overlap
+from evals.runner import Server, arguments, run
 
 ROWS = "https://datasets-server.huggingface.co/rows"
 QUESTIONS = 7405  # validation split of the "distractor" setting
@@ -100,11 +99,13 @@ async def changes_without(call: Call, prompt: str, texts: list[str]) -> float | 
     return sum(reference.effect(run)[1] for run in after) / CHECKS
 
 
-async def run_case(row: dict, model: str, params: dict) -> dict:
+async def run_case(row: dict, model: str, params: dict, server: Server) -> dict:
     texts = paragraphs(row)
     prompt = "\n".join([PROMPT, *(t for t, _ in texts), f"Question: {row['question']}"])
     documents = [{"content": t} for t, _ in texts]
-    call = Call(model, [{"role": "user", "content": prompt}], Decision(), [], params, documents)
+    call = server.at(
+        Call(model, [{"role": "user", "content": prompt}], Decision(), [], params, documents)
+    )
     recorded = await why._run(call, call.messages)
     if recorded is None:
         return {"status": "incomplete"}
@@ -116,7 +117,7 @@ async def run_case(row: dict, model: str, params: dict) -> dict:
     if len(alone) < CHECKS:
         return {"status": "incomplete"}
     known = sum(is_right(row, run.text) for run in alone) * 2 > CHECKS
-    result = await why.explain(Call(model, call.messages, recorded, [], params, documents))
+    result = await why.explain(replace(call, recorded=recorded))
     if "some_runs_failed" in result["flags"]:
         return {"status": "incomplete"}  # not saved, so the next start tries it again
     if result["status"] != "ok":
@@ -198,35 +199,18 @@ def summary(done: dict[str, dict], cases: int, model: str) -> dict:
 
 
 async def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="openai/gpt-oss-20b")
-    parser.add_argument("--effort", default="low", help="reasoning_effort the model accepts")
+    parser = arguments("Why? on HotpotQA")
     parser.add_argument("--cases", type=int, default=50)
-    parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=SEED)
-    parser.add_argument("--shard", default="0/1", help="this part of the questions, such as 1/2")
     args = parser.parse_args()
     params = {"temperature": 0.0, "max_tokens": 700, "reasoning_effort": args.effort}
-    part, parts = map(int, args.shard.split("/"))
-    order = questions(args.seed, args.cases)[part::parts]
-    items = args.out.with_suffix(".items.json")
-    done: dict[str, dict] = json.loads(items.read_text("utf-8")) if items.exists() else {}
     async with httpx.AsyncClient(timeout=30) as client:
-        for index in order:
-            if str(index) in done:
-                continue
-            try:
-                outcome = await run_case(await fetch(client, index), args.model, params)
-            except (NotReplayable, httpx.HTTPError) as exc:
-                print(f"stopped: {exc or type(exc).__name__}")
-                break
-            print(index, outcome, flush=True)
-            if outcome["status"] != "incomplete":
-                done[str(index)] = outcome
-                items.write_text(json.dumps(done, indent=1), "utf-8")
-    report = summary(done, len(order), args.model)
-    args.out.write_text(json.dumps(report, indent=2), "utf-8")
-    print(json.dumps(report, indent=2))
+
+        async def case(key: str, server: Server) -> dict:
+            return await run_case(await fetch(client, int(key)), args.model, params, server)
+
+        order = [str(n) for n in questions(args.seed, args.cases)]
+        await run(order, case, args, lambda done: summary(done, args.cases, args.model))
 
 
 if __name__ == "__main__":

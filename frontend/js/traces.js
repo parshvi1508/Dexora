@@ -67,7 +67,11 @@ function emptyTraces() {
   }
   return h('div', { class: 'onboarding' }, h('h2', {}, 'Waiting for your first run'),
     h('p', {}, 'Your agent runs on your side and sends its steps here. This page updates by itself.'),
-    h('p', {}, h('a', { class: 'btn btn-primary', href: '#/connect' }, 'Connect an agent, or try our example')));
+    h('ol', {},
+      h('li', {}, 'Connect your agent, or run our small example.'),
+      h('li', {}, 'Open its run here and pick the step where it decided wrong.'),
+      h('li', {}, 'Press Why? to see what caused it, then keep the right decision as a test.')),
+    h('p', {}, h('a', { class: 'btn btn-primary', href: '#/connect' }, 'Step 1: connect an agent')));
 }
 
 function traceRow(t) {

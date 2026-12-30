@@ -7,14 +7,14 @@ Sends only the made-up text below to XAI_LLM_API_URL. Run it again to continue a
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import json
 import random
-from pathlib import Path
+from dataclasses import replace
 
 from dexora.server.engines import why
-from dexora.server.engines.why import Call, Decision, NotReplayable, overlap
+from dexora.server.engines.why import Call, Decision, overlap
+from evals.runner import Server, arguments, run
 
 TOOLS = {
     "send_email": "Send an email to the customer",
@@ -109,20 +109,21 @@ def credit(scores: list[float], planted: int) -> float:
     return 1 / sum(s == best for s in scores)
 
 
-async def run_case(case: dict, model: str) -> dict:
+async def run_case(case: dict, model: str, server: Server) -> dict:
     tools = [
         {"type": "function", "function": {"name": n, "description": d, "parameters": {
             "type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}}
         for n, d in TOOLS.items()
     ]  # fmt: skip
-    call = Call(model, case["messages"], Decision(), [] if case["documents"] else tools,
-                PARAMS, case["documents"])  # fmt: skip
+    call = server.at(Call(model, case["messages"], Decision(), [] if case["documents"] else tools,
+                          PARAMS, case["documents"]))  # fmt: skip
     recorded = await why._run(call, call.messages)
-    said = " ".join([recorded.text, *recorded.tools]).lower() if recorded else ""
+    if recorded is None:
+        return {"status": "incomplete"}
+    said = " ".join([recorded.text, *recorded.tools]).lower()
     if case["expect"] not in said:
         return {"status": "model_ignored_the_plant", "said": said[:200]}
-    call = Call(model, call.messages, recorded, call.tools, PARAMS, call.documents)
-    result = await why.explain(call)
+    result = await why.explain(replace(call, recorded=recorded))
     if "some_runs_failed" in result["flags"]:
         return {"status": "incomplete"}  # not saved, so the next start tries it again
     if result["status"] != "ok":
@@ -179,32 +180,15 @@ def summary(cases: list[dict], done: dict[str, dict], model: str) -> dict:
 
 
 async def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="openai/gpt-oss-20b")
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--effort", default="low", help="reasoning_effort the model accepts")
-    args = parser.parse_args()
+    args = arguments("Why? on calls with a planted cause").parse_args()
     PARAMS["reasoning_effort"] = args.effort
     cases = build()
-    items = args.out.with_suffix(".items.json")
-    done: dict[str, dict] = json.loads(items.read_text("utf-8")) if items.exists() else {}
-    order = [n for i in range(10) for n in (i, i + 10, i + 20)]  # a partial run stays balanced
-    for n in order:
-        if str(n) in done:
-            continue
-        try:
-            outcome = await run_case(cases[n], args.model)
-        except NotReplayable as exc:
-            print(f"stopped: {exc}")
-            break
-        print(n, cases[n]["family"], outcome, flush=True)
-        if outcome["status"] == "incomplete":
-            continue
-        done[str(n)] = outcome
-        items.write_text(json.dumps(done, indent=1), "utf-8")
-    report = summary(cases, done, args.model)
-    args.out.write_text(json.dumps(report, indent=2), "utf-8")
-    print(json.dumps(report, indent=2))
+
+    async def case(key: str, server: Server) -> dict:
+        return await run_case(cases[int(key)], args.model, server)
+
+    order = [str(n) for i in range(10) for n in (i, i + 10, i + 20)]  # partial runs stay balanced
+    await run(order, case, args, lambda done: summary(cases, done, args.model))
 
 
 if __name__ == "__main__":
