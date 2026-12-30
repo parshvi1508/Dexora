@@ -1,4 +1,4 @@
-"""Hallucination check jobs. Postgres is the queue, so work survives restarts (SPEC 24)."""
+"""Hallucination check jobs. Postgres is the queue, so work survives restarts."""
 
 from __future__ import annotations
 

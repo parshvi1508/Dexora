@@ -62,8 +62,7 @@ async def _background(db: DatabasePool, redis: RedisClient, blob: BlobStore) -> 
         await ws_manager.start_subscriber(redis)
         async with asyncio.TaskGroup() as group:
             group.create_task(dlq_purge_loop(redis))
-            if settings.auto_attribution_enabled:
-                group.create_task(subscribe_and_process(db, redis, blob))
+            group.create_task(subscribe_and_process(db, redis))
 
     if not db.available:
         while not db.available:
@@ -228,8 +227,10 @@ def create_app() -> FastAPI:
     from dexora.server.api.router import router as inference_router
     from dexora.server.api.tests import router as tests_router
     from dexora.server.api.traces import router as traces_router
+    from dexora.server.api.workspace import router as workspace_router
 
     app.include_router(account_router, prefix="/api/v1", tags=["account"])
+    app.include_router(workspace_router, prefix="/api/v1", tags=["workspace"])
     app.include_router(imports_router, prefix="/api/v1", tags=["import"])
     app.include_router(tests_router, prefix="/api/v1", tags=["tests"])
     app.include_router(checks_router, prefix="/api/v1", tags=["checks"])

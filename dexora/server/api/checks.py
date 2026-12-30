@@ -1,4 +1,4 @@
-"""Hallucination check endpoints (SPEC 24)."""
+"""Hallucination check endpoints."""
 
 from __future__ import annotations
 

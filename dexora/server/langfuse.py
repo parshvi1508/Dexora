@@ -1,4 +1,4 @@
-"""Read runs from Langfuse and turn them into Dexora traces (SPEC 26).
+"""Read runs from Langfuse and turn them into Dexora traces.
 
 Uses GET /api/public/v2/observations, which Langfuse Cloud and self-hosted Langfuse v4 serve.
 Its rate limit on the free plan is 30 requests a minute, so an import reads at most 20 runs.

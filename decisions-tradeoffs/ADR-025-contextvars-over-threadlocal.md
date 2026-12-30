@@ -9,7 +9,7 @@ Python `contextvars.ContextVar` for span context propagation.
 ## Rationale
 - Works with both asyncio and threading natively
 - Each task/coroutine gets isolated context automatically
-- Python 3.7+ only — acceptable (spec baseline)
+- Python 3.7+ only — acceptable
 - Thread pool executor: contextvars copied to threads automatically (Python 3.12+)
 
 | Gain | Cost |

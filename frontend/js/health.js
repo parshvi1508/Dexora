@@ -1,4 +1,5 @@
 import * as api from './api.js';
+import { toast } from './components.js';
 import { byId, h, loadingState, num, str } from './dom.js';
 import { stillHere } from './router.js';
 
@@ -14,6 +15,7 @@ export async function loadHealth() {
   const metricsBox = byId('metrics-table-wrap');
   cards.replaceChildren(loadingState());
   metricsBox.replaceChildren();
+  byId('failed-jobs').replaceChildren();
 
   let health;
   try {
@@ -37,6 +39,7 @@ export async function loadHealth() {
     cards.append(
       card('Traces per minute', num(stats?.ingestion?.traces_per_minute)),
       card('Failed jobs waiting', stats?.dlq_depth ?? '—', stats?.dlq_depth ? 'degraded' : ''));
+    if (stats?.dlq_depth) failedJobs(byId('failed-jobs'), active);
     const rows = Object.entries(stats?.request_latency || {});
     metricsBox.replaceChildren(rows.length ? metricsTable(rows) : h('p', { class: 'empty-hint' }, 'No metrics collected yet.'));
   } catch (err) {
@@ -45,6 +48,27 @@ export async function loadHealth() {
       ? h('p', { class: 'empty-hint' }, 'Server metrics are visible to the server operator only.')
       : h('p', { class: 'cf-error' }, `Could not load metrics: ${err.message}`));
   }
+}
+
+/** Runs that could not be handed to Why?, with a button to try them again. */
+async function failedJobs(box, active) {
+  let data;
+  try { data = await api.listFailedJobs(); } catch { return; }
+  if (!active()) return;
+  const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+  const button = h('button', { class: 'btn btn-secondary', type: 'button', onClick: async () => {
+    button.disabled = true;
+    try {
+      const done = await api.retryFailedJobs();
+      toast(`${num(done.retried)} tried again, ${num(done.failed)} failed again`, done.failed ? 'warning' : 'success');
+      if (active()) loadHealth();
+    } catch (err) {
+      button.disabled = false;
+      toast(err.message, 'error');
+    }
+  } }, 'Try them again');
+  box.replaceChildren(h('section', { class: 'metrics-section glass-panel' }, h('h2', {}, `Failed jobs (${num(data.total)})`),
+    h('ul', {}, tasks.slice(0, 20).map((t) => h('li', { class: 'wrap' }, str(t?.last_attempt_at), ' ', str(t?.error)))), button));
 }
 
 function metricsTable(rows) {

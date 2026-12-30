@@ -15,7 +15,6 @@ from dexora.sdk.core import DexoraClient, SpanContext, trace
 from dexora.sdk.emitter import HttpEmitter
 from dexora.server.pipeline import (
     _should_attribute,
-    _with_retry,
     purge_dlq,
 )
 
@@ -125,7 +124,7 @@ class TestRingBufferFailover:
 
 
 class TestAttributionHeuristic:
-    """_should_attribute applies spec heuristics."""
+    """_should_attribute applies the sampling rules."""
 
     def test_failed_trace_always_attributed(self) -> None:
         assert _should_attribute({"status": "failed", "tool_call_count": 0}) is True
@@ -139,31 +138,6 @@ class TestAttributionHeuristic:
         ]
         rate = sum(results) / len(results)
         assert 0.03 < rate < 0.25
-
-
-class TestRetryWrapper:
-    @pytest.mark.asyncio
-    async def test_succeeds_after_retries(self) -> None:
-        call_count = 0
-
-        async def flaky():
-            nonlocal call_count
-            call_count += 1
-            if call_count < 3:
-                raise ConnectionError("transient")
-            return "ok"
-
-        result = await _with_retry(flaky, max_retries=3, base_delay=0.01)
-        assert result == "ok"
-        assert call_count == 3
-
-    @pytest.mark.asyncio
-    async def test_exhausts_retries(self) -> None:
-        async def always_fail():
-            raise ConnectionError("permanent")
-
-        with pytest.raises(ConnectionError):
-            await _with_retry(always_fail, max_retries=2, base_delay=0.01)
 
 
 class TestDLQPurge:

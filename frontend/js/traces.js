@@ -1,14 +1,15 @@
 import * as api from './api.js';
 import { decisionText } from './attribution.js';
-import { connectSteps, mountCheckSummary } from './checks.js';
+import { mountCheckSummary } from './checks.js';
 import { confirmDialog, toast } from './components.js';
-import { byId, durationMs, errorState, formatMs, h, isUuid, loadingState, num, pick, shortId, str, timeEl } from './dom.js';
+import { byId, durationMs, errorState, formatMs, h, isUuid, loadingState, num, pick, saveJson, shortId, str, timeEl } from './dom.js';
 import { pagedList } from './pagedlist.js';
-import { navigate, stillHere } from './router.js';
+import { getCurrentView, navigate, stillHere } from './router.js';
 
 const TRACE_STATUS = { completed: 'badge-success', failed: 'badge-error', running: 'badge-info' };
 const SPAN_TYPES = { llm_call: 'llm', tool_call: 'tool', retrieval: 'retrieval', chain: 'chain' };
 const MAX_INDENT = 8;
+const FIRST_RUN_POLL_MS = 5000;
 
 const statusBadge = (status) =>
   h('span', { class: `badge ${pick(TRACE_STATUS, status, 'badge-muted')}` }, status || 'unknown');
@@ -33,6 +34,8 @@ const list = pagedList({
     else {
       byId('trace-total').textContent = `${num(detail.total).toLocaleString()} total`;
       box.replaceChildren(...(detail.count ? [] : [emptyTraces()]));
+      // The live socket needs Redis, which is optional, so look again while the first run is awaited.
+      if (!detail.count && getCurrentView() === 'view-traces') list.refreshSoon(FIRST_RUN_POLL_MS);
     }
   },
 });
@@ -62,7 +65,9 @@ function emptyTraces() {
   if (agentName || failedOnly) {
     return h('div', { class: 'empty-state' }, h('p', {}, 'No runs match these filters.'));
   }
-  return h('div', { class: 'onboarding' }, h('h2', {}, 'Record your first run'), connectSteps());
+  return h('div', { class: 'onboarding' }, h('h2', {}, 'Waiting for your first run'),
+    h('p', {}, 'Your agent runs on your side and sends its steps here. This page updates by itself.'),
+    h('p', {}, h('a', { class: 'btn btn-primary', href: '#/connect' }, 'Connect an agent, or try our example')));
 }
 
 function traceRow(t) {
@@ -122,8 +127,9 @@ export async function loadTraceDetail(traceId) {
     ...(spans.some((s) => s.span_type === 'retrieval')
       ? [h('section', { class: 'spans-container glass-panel' }, h('h2', {}, 'Answer check'), check)] : []),
     h('div', { class: 'danger-row' },
-      h('button', { class: 'btn btn-secondary', type: 'button', onClick: () => downloadReplay(traceId) }, 'Download replay'),
-      h('button', { class: 'btn btn-danger', type: 'button', onClick: (e) => removeTrace(traceId, e.currentTarget) }, 'Delete run')));
+      h('button', { class: 'btn btn-secondary', type: 'button', onClick: () => download('replay', api.getReplay, traceId) }, 'Download replay'),
+      h('button', { class: 'btn btn-secondary', type: 'button', onClick: () => download('otlp', api.getOtlp, traceId) }, 'Download OpenTelemetry'),
+      api.getWorkspace()?.role !== 'viewer' && h('button', { class: 'btn btn-danger', type: 'button', onClick: (e) => removeTrace(traceId, e.currentTarget) }, 'Delete run')));
   if (check.isConnected) mountCheckSummary(traceId, check);
   loadRouting(traceId, spans, routing, active);
 }
@@ -179,18 +185,12 @@ function metaCard(label, value, cls = '') {
     h('div', { class: `meta-value wrap ${cls}` }, value));
 }
 
-/** Save the inputs, outputs and span tree as JSON, to run the agent again on the same input. */
-async function downloadReplay(traceId) {
+/** The run as a file: to run the agent again on the same input, or for an OpenTelemetry collector. */
+async function download(kind, load, traceId) {
   try {
-    const bundle = await api.getReplay(traceId);
-    const url = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `dexora-replay-${shortId(traceId)}.json`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveJson(`dexora-${kind}-${shortId(traceId)}.json`, await load(traceId));
   } catch (err) {
-    toast(`Could not get the replay: ${err.message}`, 'error');
+    toast(`Could not get the file: ${err.message}`, 'error');
   }
 }
 

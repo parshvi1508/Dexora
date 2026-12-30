@@ -1,11 +1,14 @@
 import * as api from './api.js';
 import { confirmDialog, toast } from './components.js';
-import { byId, codeBlock, h, num, str } from './dom.js';
+import { byId, codeBlock, h, num, saveJson, str } from './dom.js';
 import { loadKeys } from './keys.js';
+import { mountPeople } from './people.js';
+import { recordSteps, resetRecord } from './record.js';
 import { stillHere } from './router.js';
 
 export function resetConnect() {
   byId('connect-content').replaceChildren();
+  resetRecord();
 }
 
 /** Everything that links Dexora with the outside: model key, app keys, Langfuse, coding agents. */
@@ -18,27 +21,64 @@ export function loadConnect() {
       h('p', {}, 'The demo has no keys. Sign in with GitHub to connect your own agent.')));
     return;
   }
+  const people = h('div', { class: 'stack' });
+  if (space.role === 'viewer') {
+    box.replaceChildren(h('p', { class: 'notice' }, 'You can read this workspace, but not change it. Its owner can give you another role.'),
+      section('People', people));
+    mountPeople(people);
+    return;
+  }
+  const owner = space.role === 'owner';
+  const failures = h('div', {});
   box.replaceChildren(
-    section('1. Your model key', modelKey(space, active)),
-    section('2. Record your agent',
-      h('p', {}, 'Give every person and every app its own key, so that you can remove one without the others.'),
-      h('div', { id: 'keys-content' }),
-      h('p', {}, 'Then add this to your LangChain or LangGraph agent:'),
-      codeBlock(`pip install "dexora[langchain]"`),
-      codeBlock(`from dexora import init
-from dexora.sdk.adapters.langchain import DexoraCallbackHandler
-
-init(endpoint="${api.API_ORIGIN}", api_key="dxr_YOUR_APP_KEY", agent_name="myagent")
-
-agent.invoke(inputs, config={"callbacks": [DexoraCallbackHandler()]})`)),
-    section('Or import runs from Langfuse', langfuse(active)),
-    section('Ask from a coding agent (MCP)',
+    section('How it works',
+      h('p', {}, 'Your agent is your own program. It keeps running where it runs now, and sends Dexora a copy of each step. Three steps:'),
+      h('ol', {}, ['Make a key for your app', 'Add a few lines to your agent and run it', 'Open Runs and ask Why? on a step'].map((t) => h('li', {}, t)))),
+    section('1. Make a key for your app', h('div', { id: 'keys-content' })),
+    section('2. Record your agent', recordSteps()),
+    section('3. Ask Why?',
+      owner ? modelKey(space, active) : h('p', {}, space.model_key ? 'The owner saved a model key. Why? uses it.' : 'Why? needs a model key. Ask the owner of this workspace to add one.'),
+      h('a', { class: 'btn btn-primary', href: '#/' }, 'Open Runs')),
+    section('Failed runs', failures),
+    ...(space.kind === 'github' ? [section('People', people)] : []),
+    h('details', { class: 'attr-panel' }, h('summary', {}, 'Import runs from Langfuse'), langfuse(active)),
+    h('details', { class: 'attr-panel' }, h('summary', {}, 'Ask from a coding agent (MCP)'),
       h('p', {}, 'Create a key of type Person, run pip install "dexora[mcp]", and add this to your MCP client:'),
       codeBlock(JSON.stringify({ mcpServers: { dexora: { command: 'dexora', args: ['mcp'], env: { DEXORA_ENDPOINT: api.API_ORIGIN, DEXORA_ADMIN_KEY: 'dxr_YOUR_KEY' } } } }, null, 2))),
-    space.kind === 'github' ? section('Your workspace',
-      h('p', {}, `Signed in as ${str(space.login)}. Only you can see this workspace, and the person who runs this server.`),
-      h('button', { class: 'btn btn-danger', type: 'button', onClick: removeAll }, 'Delete workspace')) : '');
+    h('details', { class: 'attr-panel' }, h('summary', {}, 'Attention scores from a GPU notebook'), notebook()),
+    ...(space.kind === 'github' && owner ? [h('details', { class: 'attr-panel' }, h('summary', {}, 'Delete this workspace'),
+      h('p', {}, `This is the workspace of ${str(space.login)}. The people in it and the person who runs this server can read it.`),
+      h('button', { class: 'btn btn-danger', type: 'button', onClick: removeAll }, 'Delete workspace'))] : []));
   loadKeys();
+  mountPeople(people, failures);
+}
+
+/** Steps go out and scores come back as files, because the notebook runs on another machine. */
+function notebook() {
+  const result = h('p', { 'aria-live': 'polite' });
+  const file = h('input', { type: 'file', id: 'scores-file', accept: 'application/json,.json', class: 'input-field' });
+  const run = async (button, call) => {
+    button.disabled = true;
+    result.textContent = '';
+    try { result.textContent = await call(); } catch (err) { result.textContent = err.message; } finally { button.disabled = false; }
+  };
+  return h('div', { class: 'stack' },
+    h('p', {}, 'Another view than Why?: where a small open model looks when it reads your prompt. It does not show a cause. Download the steps, run ',
+      h('a', { href: 'https://github.com/parshvi1508/Dexora/blob/master/notebooks/kaggle_attention_extraction.ipynb', rel: 'noopener', target: '_blank' }, 'the notebook'), ' on Kaggle, and upload its result.'),
+    h('button', { class: 'btn btn-secondary', type: 'button', onClick: (e) => run(e.currentTarget, async () => {
+      const data = await api.exportSteps();
+      if (!num(data.count)) return 'Every step has an explanation already.';
+      saveJson('exported_traces.json', data);
+      return `${num(data.count)} steps saved. They contain your prompts.`;
+    }) }, 'Download steps'),
+    h('label', { for: 'scores-file' }, 'Result of the notebook'), file,
+    h('button', { class: 'btn btn-secondary', type: 'button', onClick: (e) => run(e.currentTarget, async () => {
+      if (!file.files[0]) return 'Choose a file first.';
+      let body;
+      try { body = JSON.parse(await file.files[0].text()); } catch { return 'This file is not JSON.'; }
+      const done = await api.importScores(body);
+      return `${num(done.imported)} imported, ${num(done.skipped)} skipped.`;
+    }) }, 'Upload scores'), result);
 }
 
 function section(title, ...children) {

@@ -25,7 +25,7 @@ A run also shows which steps look easy enough for a smaller model, with a button
 - **Accuracy is not proven.** The test methods and results so far are in [evals/README.md](https://github.com/parshvi1508/Dexora/blob/master/evals/README.md). The judge behind Checks raised many false alarms in a partial test, so use a check as a hint where to look.
 - **Checks compare with the documents, not the truth.** They run after the answer was given, and do not block it.
 - **Long text is cut.** The SDK keeps the first 32,000 characters of each document and 200 documents per retrieval.
-- **One person per workspace.** Signing in with GitHub gives you a private workspace. There are no shared workspaces or roles yet. A team can share an admin key, and everyone with it sees all runs of that team.
+- **A workspace has one owner.** The owner can invite up to 19 people, but cannot hand the workspace over. Teams that use keys instead of GitHub have no roles: everyone with an admin key can do everything in that team.
 - **One step at a time.** Dexora explains a single model call. When the cause came from an earlier step, it says so, and you ask **Why?** there.
 
 ## Install
@@ -188,6 +188,8 @@ Each test costs three model calls per run.
 
 ## Use it in your app
 
+Dexora does not run your agent. The agent stays your own program, and the SDK sends a copy of each step. No agent yet? The **Connect** page has a small one to copy, with a planted mistake to find: [first_agent.py](https://github.com/parshvi1508/Dexora/blob/master/frontend/first_agent.py).
+
 ### LangChain and LangGraph
 
 ```bash
@@ -222,7 +224,7 @@ provider = TracerProvider()
 provider.add_span_processor(DexoraSpanProcessor())
 ```
 
-This records names, timing, errors, models and token counts. OpenTelemetry spans carry no documents, so they get no claim check. In the other direction, `GET /api/v1/traces/{id}/otlp` returns a stored trace as OTLP/JSON for any collector.
+This records names, timing, errors, models and token counts. OpenTelemetry spans carry no documents, so they get no claim check. In the other direction, **Download OpenTelemetry** on a run gives it as OTLP/JSON for any collector.
 
 ### Any Python function
 
@@ -266,6 +268,18 @@ pip install "dexora[mcp]"
 
 The agent can list runs, read their steps, ask why, repeat a step without some parts, compare with a smaller model, read drift and check an answer. The admin key lets it read everything recorded in that tenant, and recorded text can contain instructions written by others.
 
+## Work together
+
+Signing in with GitHub gives you your own workspace. On **Connect > People**, make an invite link and send it to one person. It works once, for 7 days.
+
+| Role | Can |
+|---|---|
+| Owner | Everything, also people, the model key and deleting the workspace |
+| Member | Record and read runs, ask **Why?**, manage tests and keys |
+| Viewer | Read |
+
+Somebody who leaves or is removed loses access at once, also with the personal keys they made there. App keys keep recording. If you are in several workspaces, choose one in the top bar.
+
 ## Several teams on one server
 
 A key reads and writes the data of one tenant. A new name makes a new tenant:
@@ -296,7 +310,7 @@ Set these in `.env`, then run `docker compose up -d` again. [.env.example](https
 | `SECRET_KEY` | empty | Encrypts the model keys that workspaces save |
 | `WORKSPACE_CALLS_PER_DAY` | `2000` | Model calls one workspace may repeat in a day. `0` means no limit |
 | `DEMO_CALLS_PER_DAY` | `0` | Model calls visitors may spend on the demo. `0` hides it |
-| `AUTO_ATTRIBUTION_ENABLED` | `false` | Explain failed and some other runs without a click |
+| `AUTO_ATTRIBUTION_ENABLED` | `false` | Explain failed runs, and some others, of teams that use keys. A workspace can turn on its failed runs by itself on the **Connect** page |
 | `DRIFT_MIN_SAMPLES` | `20` | Runs a drift baseline needs |
 | `JUDGE_ENABLED` | `false` | Check answers. Sends their text to `JUDGE_API_URL` |
 | `JUDGE_API_URL` | Groq | OpenAI-compatible chat completions URL |

@@ -1,4 +1,4 @@
-"""Sign-in, guests, own model keys, cost preview, tests and import, end to end (SPEC 26)."""
+"""Sign-in, guests, own model keys, cost preview, tests and import, end to end."""
 
 from __future__ import annotations
 

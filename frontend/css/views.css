@@ -580,3 +580,16 @@
 .cost dt { color: var(--text-secondary); }
 .cost dd { margin: 0; overflow-wrap: anywhere; }
 #tests-content { display: flex; flex-direction: column; gap: 1rem; }
+
+/* ── Workspaces and recording ── */
+.stack > * + * { margin-top: 0.75rem; }
+.choices, .inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.choice[aria-pressed="true"] { border-color: var(--accent-cyan); color: var(--accent-cyan); }
+.inline-form .input-field { width: auto; }
+details.attr-panel > summary { cursor: pointer; font-weight: 600; }
+#workspace-switch select { max-width: 11rem; text-transform: none; padding: 0.25rem 0.5rem; }
+.connect ol, .connect ul { padding-left: 1.2rem; }
+@media (max-width: 640px) {
+  .brand-sub, #ws-label { display: none; }
+  #workspace-switch select { max-width: 7rem; }
+}

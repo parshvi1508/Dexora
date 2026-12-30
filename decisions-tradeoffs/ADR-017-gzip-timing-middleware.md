@@ -1,7 +1,7 @@
 # ADR-017: GZip Compression + Request Timing Middleware
 
 ## Context
-SPEC 02 requires gzip response compression (min 1KB) and request duration tracking for /metrics endpoint.
+The API needs gzip response compression (min 1KB) and request duration tracking for /metrics endpoint.
 
 ## Decision
 FastAPI GZipMiddleware (1000 byte threshold) + custom timing middleware logging X-Response-Time-Ms header + /metrics endpoint with p50/p99/avg.

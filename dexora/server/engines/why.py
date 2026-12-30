@@ -2,7 +2,7 @@
 
 The call is repeated on the model the agent used. It runs unchanged first: when that does not
 give the recorded decision, nothing is blamed. A model that decides differently by itself is asked
-more often, and a part is blamed only when chance is an unlikely reason. See SPEC 25 and 27.
+more often, and a part is blamed only when chance is an unlikely reason. See ADR-071.
 """
 
 from __future__ import annotations
@@ -216,7 +216,7 @@ async def load_call(db: DatabasePool, blob: BlobStore | None, span_id: uuid.UUID
 
 @asynccontextmanager
 async def paid(db: DatabasePool, call: Call) -> AsyncIterator[Call]:
-    """The call with the client that its tenant pays for (SPEC 26). Raises NotReplayable."""
+    """The call with the client that its tenant pays for. Raises NotReplayable."""
     who = await accounts.payer(db, call.tenant_id, call.is_demo)
     if who.kind == "nobody":
         raise NotReplayable(who.reason)

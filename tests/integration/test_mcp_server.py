@@ -1,4 +1,4 @@
-"""The MCP tools against the real API (SPEC 25)."""
+"""The MCP tools against the real API."""
 
 from __future__ import annotations
 

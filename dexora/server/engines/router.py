@@ -1,6 +1,6 @@
 """Inference router: heuristic complexity classification.
 
-Rule-based features per SPEC 06:
+Rule-based features:
 1. Token count (short=simple)
 2. Sentence count / structure complexity
 3. Reasoning depth keywords (compare, analyze, step by step)

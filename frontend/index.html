@@ -11,9 +11,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/theme.css?v=7">
-  <link rel="stylesheet" href="css/components.css?v=7">
-  <link rel="stylesheet" href="css/views.css?v=7">
+  <link rel="stylesheet" href="css/theme.css?v=8">
+  <link rel="stylesheet" href="css/components.css?v=8">
+  <link rel="stylesheet" href="css/views.css?v=8">
 </head>
 <body class="locked">
   <div id="app">
@@ -30,14 +30,13 @@
       </div>
       <div class="nav-links">
         <a href="#/" class="nav-link" data-view="traces"><span class="nav-link-icon" aria-hidden="true">⬡</span> Runs</a>
-        <a href="#/drift" class="nav-link" data-view="drift"><span class="nav-link-icon" aria-hidden="true">∿</span> Drift</a>
-        <a href="#/checks" class="nav-link" data-view="checks"><span class="nav-link-icon" aria-hidden="true">◈</span> Checks</a>
-        <a href="#/try" class="nav-link" data-view="try"><span class="nav-link-icon" aria-hidden="true">◇</span> Try</a>
         <a href="#/tests" class="nav-link" data-view="tests"><span class="nav-link-icon" aria-hidden="true">✓</span> Tests</a>
+        <a href="#/checks" class="nav-link" data-view="checks"><span class="nav-link-icon" aria-hidden="true">◈</span> Checks</a>
+        <a href="#/drift" class="nav-link" data-view="drift"><span class="nav-link-icon" aria-hidden="true">∿</span> Drift</a>
         <a href="#/connect" class="nav-link" data-view="keys"><span class="nav-link-icon" aria-hidden="true">⚿</span> Connect</a>
-        <a href="#/health" class="nav-link" data-view="health"><span class="nav-link-icon" aria-hidden="true">◎</span> Health</a>
       </div>
       <div class="nav-status">
+        <span id="workspace-switch"></span>
         <span id="ws-indicator" class="status-dot disconnected" aria-hidden="true"></span>
         <span id="ws-label">offline</span>
         <button id="btn-forget-key" class="btn btn-ghost" type="button">Sign out</button>
@@ -106,6 +105,7 @@
       <section id="view-checks" class="view">
         <div class="view-body">
           <h1 class="view-title" tabindex="-1">Checks</h1>
+          <p class="empty-hint">Does an answer say more than its documents? <a href="#/try">Paste an answer to check</a>.</p>
           <div id="judge-banner"></div>
           <div id="check-filters" class="count-tiles" role="group" aria-label="Filter by result"></div>
           <form id="check-filter-form" class="view-controls" role="search">
@@ -257,6 +257,7 @@
         </div>
         <div class="view-body">
           <div id="health-cards" class="health-grid"></div>
+          <div id="failed-jobs"></div>
           <div class="metrics-section glass-panel">
             <h2>Endpoint metrics</h2>
             <div id="metrics-table-wrap" class="table-wrap"></div>
@@ -273,6 +274,8 @@
       <div class="footer-content">
         <span class="footer-brand">◈ DEXORA</span>
         <div class="footer-links">
+          <a class="footer-link" href="#/health">Server health</a>
+          <span class="footer-divider" aria-hidden="true">·</span>
           <a id="link-docs" class="footer-link" href="/docs">API docs</a>
           <span class="footer-divider" aria-hidden="true">·</span>
           <a class="footer-link" href="https://github.com/parshvi1508/Dexora" rel="noopener">GitHub</a>

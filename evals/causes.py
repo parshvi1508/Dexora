@@ -1,4 +1,4 @@
-"""Does "Why?" name the real cause? Cases with one planted cause, on a real model (SPEC 25).
+"""Does "Why?" name the real cause? Cases with one planted cause, on a real model.
 
     python -m evals.causes --model openai/gpt-oss-20b --out evals/data/causes.json
 

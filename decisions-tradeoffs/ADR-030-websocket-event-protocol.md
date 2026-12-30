@@ -22,8 +22,7 @@ Auth via `?token=` query param (WebSocket headers unreliable across browsers). T
 | Transport | WebSocket | SSE | Bidirectional needed for future subscription filters |
 | Auth | Query param token | Cookie | Cookies need CORS config; token matches existing API key model |
 | Reconnect | Client-side exponential backoff | Server push | Server can't push to disconnected clients; client owns retry |
-| Scaling | In-memory conn list | Redis-backed registry | Single-process sufficient for MVP; upgrade path documented in SPEC 13 |
+| Scaling | In-memory conn list | Redis-backed registry | Single-process sufficient for MVP |
 
 ## Related
 - ADR-002: Redis pub/sub for event dispatch
-- SPEC 13: Real-Time WebSocket Streaming

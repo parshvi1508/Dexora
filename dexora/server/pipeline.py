@@ -1,9 +1,8 @@
-"""Background trace processor: explains steps of ingested traces.
+"""Explains runs without a click: finds the step to explain and asks for a why job.
 
-Heuristic per spec 07: auto-attribute failed traces, traces with >3 tool calls,
-and random 10% sample.
-Failures → retry with exponential backoff → dead-letter queue after max retries.
-DLQ auto-purge: tasks older than 7 days removed by background sweep.
+A workspace can switch this on for its failed runs. On a server with AUTO_ATTRIBUTION_ENABLED, the
+operator's teams also get runs with more than 3 tool calls and 10% of the others.
+With Redis, new runs go through a stream that several servers share. The job itself is in Postgres.
 """
 
 from __future__ import annotations
@@ -17,11 +16,13 @@ from datetime import UTC, datetime
 
 import orjson
 
-from dexora.server.core.blob import BlobStore
+from dexora.server import why_jobs
+from dexora.server.checks import wake_workers
+from dexora.server.core.auth import is_signup
 from dexora.server.core.config import settings
 from dexora.server.core.db import DatabasePool
-from dexora.server.core.redis import RedisClient, attribution_key
-from dexora.server.core.tasks import TaskRunner, retry
+from dexora.server.core.redis import RedisClient
+from dexora.server.core.tasks import TaskRunner
 
 log = logging.getLogger(__name__)
 
@@ -29,7 +30,6 @@ DLQ_KEY = "dexora:dlq"
 DLQ_PURGE_DAYS = 7
 SAMPLE_RATE = 0.10
 MAX_RETRIES = 3
-BASE_DELAY = 1.0
 
 TRACE_STREAM = "dexora:stream:trace:new"
 TRACE_GROUP = "dexora:trace-processors"
@@ -38,10 +38,6 @@ STREAM_BLOCK_MS = 25_000  # an entry ends the wait; a hosted Redis counts every 
 CLAIM_IDLE_MS = 15 * 60 * 1000
 CLAIM_EVERY_SECONDS = 60
 MAX_LOCAL_JOBS = 1000
-
-
-async def _with_retry(coro_fn, max_retries: int = MAX_RETRIES, base_delay: float = BASE_DELAY):
-    return await retry(max_retries, base_delay)(coro_fn)()
 
 
 def _should_attribute(trace_row: dict) -> bool:
@@ -53,46 +49,34 @@ def _should_attribute(trace_row: dict) -> bool:
     return random.random() < SAMPLE_RATE
 
 
-async def _process_trace(
-    db: DatabasePool, redis: RedisClient, trace_id: str, blob: BlobStore | None = None
-) -> None:
+async def _process_trace(db: DatabasePool, trace_id: str) -> None:
+    """Ask for an explanation of the last model call of this run, when it should have one."""
     row = await db.fetchrow(
-        """SELECT t.id, t.tenant_id, t.agent_name, t.status,
+        """SELECT t.id, t.tenant_id, t.status, t.is_demo,
                   (SELECT COUNT(*) FROM spans s
-                   WHERE s.trace_id=t.id AND s.span_type='tool_call') AS tool_call_count
-           FROM traces t WHERE t.id=$1""",
+                   WHERE s.trace_id=t.id AND s.span_type='tool_call') AS tool_call_count,
+                  COALESCE(w.explain_failures, FALSE) AS explain_failures
+           FROM traces t LEFT JOIN workspace_settings w ON w.tenant_id=t.tenant_id
+           WHERE t.id=$1""",
         uuid.UUID(trace_id),
     )
-    if not row:
-        log.warning("trace processor: trace %s not found", trace_id)
+    if not row or row["is_demo"]:
         return
-
-    trace_data = {
-        "status": row["status"],
-        "tool_call_count": row["tool_call_count"],
-    }
-
-    if _should_attribute(trace_data):
-        from dexora.server.engines.why import compute_attribution
-
-        # One step per run: an explanation repeats the call fifteen times or more.
-        span_id = await db.fetchval(
-            """SELECT id FROM spans WHERE trace_id=$1 AND span_type='llm_call'
-               ORDER BY started_at DESC, id DESC LIMIT 1""",
-            row["id"],
-        )
-        if span_id is None:
-            return
-        try:
-            result = await _with_retry(lambda: compute_attribution(db, span_id, blob=blob))
-            if result:
-                await redis.delete(attribution_key(row["tenant_id"], span_id))
-                await redis.publish("attribution:ready", {**result, "tenant_id": row["tenant_id"]})
-        except Exception as exc:
-            log.error("attribution failed for span %s: %s", span_id, exc)
-            await _push_dlq(
-                redis, "attribution", {"span_id": str(span_id), "trace_id": trace_id}, str(exc)
-            )
+    asked_for = row["explain_failures"] and row["status"] == "failed"
+    sampled = settings.auto_attribution_enabled and not is_signup(row["tenant_id"])
+    if not asked_for and not (sampled and _should_attribute(dict(row))):
+        return
+    # One step per run: an explanation repeats the call fifteen times or more.
+    span_id = await db.fetchval(
+        """SELECT id FROM spans WHERE trace_id=$1 AND span_type='llm_call'
+           ORDER BY started_at DESC, id DESC LIMIT 1""",
+        row["id"],
+    )
+    if span_id is None:
+        return
+    if await why_jobs.request(db, row["tenant_id"], span_id) == "full":
+        log.info("run %s not explained: enough explanations are waiting", trace_id)
+    wake_workers()
 
 
 async def _push_dlq(
@@ -110,7 +94,7 @@ async def _push_dlq(
 
 
 async def dispatch_trace(
-    db: DatabasePool, redis: RedisClient, blob: BlobStore, runner: TaskRunner, event: dict
+    db: DatabasePool, redis: RedisClient, runner: TaskRunner, event: dict
 ) -> None:
     """Queue a stored trace for processing. Never fails the ingest request.
 
@@ -131,7 +115,7 @@ async def dispatch_trace(
 
     async def run() -> None:
         async with runner.slots:
-            await _process_trace(db, redis, event["trace_id"], blob)
+            await _process_trace(db, event["trace_id"])
 
     runner.submit(f"process:{event['trace_id']}", run())
 
@@ -139,14 +123,13 @@ async def dispatch_trace(
 async def _handle_entry(
     db: DatabasePool,
     redis: RedisClient,
-    blob: BlobStore | None,
     stream: str,
     group: str,
     entry_id: str,
     fields: dict,
 ) -> None:
     try:
-        await _process_trace(db, redis, orjson.loads(fields["data"])["trace_id"], blob)
+        await _process_trace(db, orjson.loads(fields["data"])["trace_id"])
     except Exception as exc:
         log.error("trace processor: entry %s failed: %s", entry_id, exc)
         await _push_dlq(redis, "trace_dispatch", fields, str(exc))
@@ -157,7 +140,6 @@ async def _handle_entry(
 async def subscribe_and_process(
     db: DatabasePool,
     redis: RedisClient,
-    blob: BlobStore | None = None,
     *,
     stream: str = TRACE_STREAM,
     group: str = TRACE_GROUP,
@@ -200,7 +182,7 @@ async def subscribe_and_process(
                 continue
             for entry_id, fields in entries:
                 task = asyncio.create_task(
-                    _handle_entry(db, redis, blob, stream, group, entry_id, fields)
+                    _handle_entry(db, redis, stream, group, entry_id, fields)
                 )
                 running[task] = entry_id
                 task.add_done_callback(lambda done: running.pop(done, None))

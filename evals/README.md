@@ -4,7 +4,7 @@ Two things are measured: whether **Why?** names the real cause, and whether **Ch
 
 ## Why?
 
-**No result for the current engine yet.** Its rules for blaming a part changed with SPEC 27. The gate passed on 30 December 2026 with the engine before that, and before **Why?** compared arguments and combinations: all 30 cases, `gpt-oss:20b` run with Ollama on a Kaggle GPU (two T4), 7 minutes.
+**No result for the current engine yet.** Its rules for blaming a part changed with ADR-071. The gate passed on 30 December 2026 with the engine before that, and before **Why?** compared arguments and combinations: all 30 cases, `gpt-oss:20b` run with Ollama on a Kaggle GPU (two T4), 7 minutes.
 
 | Cases | Why? | Plain text overlap |
 |---|---|---|
@@ -33,7 +33,7 @@ It sends the made-up calls to `XAI_LLM_API_URL`, about 20 to 30 per case with a 
 
 **No result for the current engine yet.** Do not quote the run below for it.
 
-Older engine (commit `819bdeb`, before **Why?** compared combinations and before SPEC 27), 30 December 2026, `gpt-oss:20b` with Ollama on Kaggle. 99 of 100 questions ran, 33 answers did not match the expected one, 66 were scored:
+Older engine (commit `819bdeb`, before **Why?** compared combinations and before ADR-071), 30 December 2026, `gpt-oss:20b` with Ollama on Kaggle. 99 of 100 questions ran, 33 answers did not match the expected one, 66 were scored:
 
 | A marked paragraph comes first | Why? | Plain text overlap | Chance |
 |---|---|---|---|

@@ -1,4 +1,4 @@
-"""Stress test configuration for ML inference engines per SPEC 06.
+"""Stress test configuration for ML inference engines.
 
 Tests: attribution on high-segment spans, drift on 10K traces,
 router on 1000 prompts, concurrent perturbation limits.

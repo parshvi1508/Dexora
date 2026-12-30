@@ -15,7 +15,7 @@ Cursor-based pagination on (started_at DESC, id DESC). No offset.
 - First page (no cursor): ORDER BY started_at DESC LIMIT N
 - Deleted cursor trace: subquery returns NULL, WHERE clause matches nothing, empty page
 - Concurrent inserts: new traces appear on next page fetch (acceptable eventual consistency)
-- Jump to page N: not possible. Tradeoff accepted per SPEC 02.
+- Jump to page N: not possible. Tradeoff accepted.
 
 | Gain | Cost |
 |------|------|

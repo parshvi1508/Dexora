@@ -53,7 +53,7 @@ class FakeStream:
 def seen(monkeypatch) -> list[str]:
     done: list[str] = []
 
-    async def process(db, redis, trace_id, blob=None) -> None:
+    async def process(db, trace_id) -> None:
         await asyncio.sleep(0.005)
         if trace_id == "t1":
             raise ValueError("bad trace")
@@ -115,11 +115,11 @@ async def test_survives_a_redis_outage(seen, monkeypatch) -> None:
 async def test_dispatch_prefers_the_stream_and_falls_back_to_this_process(seen) -> None:
     runner, redis = TaskRunner(), FakeStream(0)
     event = {"trace_id": "t0", "status": "completed"}
-    await pipeline.dispatch_trace(None, redis, None, runner, event | {"status": "running"})
+    await pipeline.dispatch_trace(None, redis, runner, event | {"status": "running"})
     assert redis.added == [] and runner.active_count == 0
-    await pipeline.dispatch_trace(None, redis, None, runner, event)
+    await pipeline.dispatch_trace(None, redis, runner, event)
     assert redis.added == [{"trace_id": "t0"}] and runner.active_count == 0
     redis.failures = 1
-    await pipeline.dispatch_trace(None, redis, None, runner, event)
+    await pipeline.dispatch_trace(None, redis, runner, event)
     await runner.shutdown()
     assert seen == ["t0"]

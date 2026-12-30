@@ -1,7 +1,7 @@
 # ADR-018: Connection Pool Tuning (min=5, max=20)
 
 ## Context
-SPEC 02 specifies asyncpg pool min_size=5, max_size=20. Default was min=2, max=10. Free-tier PG typically allows 20-50 connections.
+The performance target is an asyncpg pool of min_size=5, max_size=20. Default was min=2, max=10. Free-tier PG typically allows 20-50 connections.
 
 ## Decision
 Pool: min=5 (warm connections ready), max=20 (burst capacity), command_timeout=5.0s (no hung queries).

@@ -41,7 +41,6 @@ from dexora.server.core.auth import (
     SESSION_COOKIE,
     AuthContext,
     authenticate,
-    is_signup,
     require_admin,
     require_ingest,
     same_site,
@@ -399,8 +398,8 @@ async def record_trace(
         "span_count": len(payload.spans),
     }
     await notify(redis, "trace:new", event)
-    if settings.auto_attribution_enabled and not is_signup(ctx.tenant_id):
-        await dispatch_trace(db, redis, _blob(request), request.app.state.task_runner, event)
+    if payload.status == TraceStatus.FAILED or settings.auto_attribution_enabled:
+        await dispatch_trace(db, redis, request.app.state.task_runner, event)
     record_ingest(len(payload.spans))
     if payload.status != TraceStatus.RUNNING:
         _watch_drift(request, payload.agent_name, ctx.tenant_id)

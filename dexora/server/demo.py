@@ -1,4 +1,4 @@
-"""The demo agent: a real run on a real model, recorded like any other (SPEC 26).
+"""The demo agent: a real run on a real model, recorded like any other.
 
 A support agent has a stale memory about a customer. Visitors first see the last real run whose
 cause was found, repeated once a day, so that the demo also works when the model is out of quota.
@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 RECORDER = "demo-recorder"  # whose model calls count against the demo limits
 RECORD_EVERY = timedelta(days=1)
 RETRY_SECONDS = 3600
-# Made with the rules of SPEC 27. An older explanation numbers its parts in another way.
+# Made with the rules of ADR-071. An older explanation numbers its parts in another way.
 CURRENT = "explanation ? 'controls_changed'"
 # A real run of the same model on another machine, for a server that has none of its own yet.
 FIRST_RECORDING = Path(__file__).with_name("demo_recording.json")

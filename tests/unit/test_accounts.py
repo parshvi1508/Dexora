@@ -1,4 +1,4 @@
-"""Parts of SPEC 26 that need no database."""
+"""Accounts: the parts that need no database."""
 
 from __future__ import annotations
 

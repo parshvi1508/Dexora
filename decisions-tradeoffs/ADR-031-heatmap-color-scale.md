@@ -21,5 +21,4 @@ Sequential single-hue scale (cool→warm opacity ramp) instead of diverging red-
 | Fallback | Text + bar chart | Pattern fills | Simpler implementation, bar chart already needed |
 
 ## Related
-- SPEC 14: Attribution Visualization
 - ADR-020: Perturbation over attention default

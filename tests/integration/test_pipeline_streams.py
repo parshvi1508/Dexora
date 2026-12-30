@@ -58,7 +58,7 @@ class TestDurabilityAcrossCrash:
 
         processed_ids: list[str] = []
 
-        async def fake_process_trace(db, redis, tid, blob=None):
+        async def fake_process_trace(db, tid):
             processed_ids.append(tid)
 
         with patch("dexora.server.pipeline._process_trace", fake_process_trace):
@@ -100,7 +100,7 @@ class TestDurabilityAcrossCrash:
 
         processed_ids: list[str] = []
 
-        async def fake_process_trace(db, redis, tid, blob=None):
+        async def fake_process_trace(db, tid):
             processed_ids.append(tid)
 
         with patch("dexora.server.pipeline._process_trace", fake_process_trace):
@@ -137,7 +137,7 @@ class TestBoundedConcurrency:
         completed = 0
         lock = asyncio.Lock()
 
-        async def fake_process_trace(db, redis, tid, blob=None):
+        async def fake_process_trace(db, tid):
             nonlocal current, peak, completed
             async with lock:
                 current += 1

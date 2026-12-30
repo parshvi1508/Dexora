@@ -1,4 +1,4 @@
-"""Hallucination detector: is every claim in an answer supported by the documents? (SPEC 24)
+"""Hallucination detector: is every claim in an answer supported by the documents?
 
 A judge model lists the factual claims and quotes its evidence. Each quote is then looked up in
 the documents by plain string matching, so the judge cannot invent evidence. Any judge failure
@@ -137,7 +137,7 @@ def _origin(url: str) -> tuple[str, str, int | None]:
         return "", "", None
 
 
-# Set while a check of a workspace runs that brings its own key (SPEC 26).
+# Set while a check of a workspace runs that brings its own key.
 own_key: ContextVar[str] = ContextVar("own_judge_key", default="")
 
 

@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     auto_attribution_enabled: bool = False
     pipeline_max_concurrent: int = 10
 
-    # Hallucination judge (SPEC 24). Off by default: it sends trace text to judge_api_url.
+    # Hallucination judge. Off by default: it sends trace text to judge_api_url.
     judge_enabled: bool = False
     judge_api_url: str = "https://api.groq.com/openai/v1/chat/completions"
     judge_api_key: str = ""
@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     # Delete traces older than this many days. 0 keeps everything.
     retention_days: int = 0
 
-    # R2 blob store for offloaded payloads (SPEC 18)
+    # R2 blob store for offloaded payloads
     r2_account_id: str = ""
     r2_access_key_id: str = ""
     r2_secret_access_key: str = ""
@@ -74,7 +74,7 @@ class Settings(BaseSettings):
     # Only enable behind a proxy that overwrites X-Forwarded-For.
     trust_proxy_headers: bool = False
 
-    # Sign-in with GitHub (SPEC 26). Off while one is empty.
+    # Sign-in with GitHub. Off while one is empty.
     github_client_id: str = ""
     github_client_secret: str = ""
     session_days: int = 14

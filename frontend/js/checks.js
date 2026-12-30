@@ -170,23 +170,6 @@ function judgeOffNotice() {
     h('details', {}, h('summary', {}, 'How to turn it on'), enableJudgeSteps()));
 }
 
-/** How to connect an app. Shown wherever there is nothing yet. */
-export function connectSteps() {
-  return h('ol', {},
-    h('li', {}, h('p', {}, 'Create a key for your app on the ', h('a', { href: '#/connect' }, 'Connect'), ' page. You can also import runs from Langfuse there.')),
-    h('li', {}, h('p', {}, 'Install the SDK in your app:'), codeBlock('pip install "dexora[langchain]"')),
-    h('li', {}, h('p', {}, 'Add the handler to your LangChain or LangGraph agent:'), codeBlock(agentSnippet())));
-}
-
-function agentSnippet() {
-  return `from dexora import init
-from dexora.sdk.adapters.langchain import DexoraCallbackHandler
-
-init(endpoint="${api.API_ORIGIN}", api_key="dxr_YOUR_INGEST_KEY", agent_name="myagent")
-
-agent.invoke(inputs, config={"callbacks": [DexoraCallbackHandler()]})`;
-}
-
 function emptyState() {
   if (filter !== FILTERS[0] || agentName) {
     return h('div', { class: 'empty-state' },
