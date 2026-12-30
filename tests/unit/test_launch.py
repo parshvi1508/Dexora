@@ -32,6 +32,14 @@ def test_cli_version(monkeypatch, capsys) -> None:
     assert capsys.readouterr().out.strip() == dexora.__version__
 
 
+@pytest.mark.parametrize("args", [[], ["--help"]])
+def test_cli_help_needs_no_extra(monkeypatch, capsys, args) -> None:
+    monkeypatch.setattr(sys, "argv", ["dexora", *args])
+    monkeypatch.setitem(sys.modules, "dexora.server.cli", None)
+    assert cli.main() == 0
+    assert "dexora[server]" in capsys.readouterr().out
+
+
 def test_cli_without_server_extra_says_what_to_install(monkeypatch, capsys) -> None:
     monkeypatch.setattr(sys, "argv", ["dexora", "list-keys"])
     monkeypatch.setitem(sys.modules, "dexora.server.cli", None)
