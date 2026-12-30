@@ -41,7 +41,7 @@ def _make_trace(agent: str = "concurrent_agent") -> dict:
 
 
 class TestConcurrentIngestion:
-    """50 concurrent trace ingestions — no data loss, no crashes."""
+    """50 concurrent trace ingestions, no data loss, no crashes."""
 
     @pytest.mark.asyncio
     async def test_50_concurrent_ingests(self, app_client: tuple) -> None:
@@ -86,7 +86,7 @@ class TestConcurrentIngestion:
 
 
 class TestRateLimitUnderLoad:
-    """Hammer rate limiter — verify 429s, no crash, correct headers."""
+    """Hammer rate limiter, verify 429s, no crash, correct headers."""
 
     @pytest.mark.asyncio
     async def test_burst_triggers_rate_limit(self, app_client: tuple) -> None:

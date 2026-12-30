@@ -9,7 +9,7 @@ HTTP POST as primary transport. In-memory ring buffer (deque) activates on HTTP 
 ## Rationale
 - HTTP = simpler SDK setup (no Redis needed in user's env)
 - Ring buffer = zero I/O overhead, O(1) append, fixed ~2MB memory cap
-- Lost on process crash — acceptable for observability data (not transactional)
+- Lost on process crash, acceptable for observability data (not transactional)
 
 | Gain | Cost |
 |------|------|

@@ -42,7 +42,7 @@ class E2ERunner:
             print(f"  [PASS] {name}")
         else:
             self.failed += 1
-            print(f"  [FAIL] {name} — {detail}")
+            print(f"  [FAIL] {name}, {detail}")
 
     def step_health(self) -> bool:
         print("\n=== 1. Health Check ===")
@@ -57,7 +57,7 @@ class E2ERunner:
             self.check("health has redis field", "redis" in body)
 
             if body.get("database") != "up":
-                print("  [SKIP] Database down — cannot continue")
+                print("  [SKIP] Database down, cannot continue")
                 return False
             return True
         except httpx.ConnectError:
@@ -255,7 +255,7 @@ class E2ERunner:
 
     def run(self) -> int:
         print("=" * 60)
-        print("  Dexora E2E Test — Local")
+        print("  Dexora E2E Test, Local")
         print("=" * 60)
 
         if not self.step_health():

@@ -1,4 +1,4 @@
-"""Chaos: resource limit tests — task runner overflow, memory growth patterns."""
+"""Chaos: resource limit tests, task runner overflow, memory growth patterns."""
 
 from __future__ import annotations
 
@@ -80,7 +80,7 @@ class TestTaskRunnerOverflow:
 
 
 class TestRateLimiterMemory:
-    """Rate limiter prune logic — verify no unbounded dict growth."""
+    """Rate limiter prune logic, verify no unbounded dict growth."""
 
     def test_prune_removes_old_entries(self) -> None:
         import time

@@ -12,7 +12,7 @@ Four-layer test pyramid + synthetic evaluation harness + standalone fault inject
 
 ### Layer 1: Unit tests (`tests/unit/`)
 - Fast, no external deps. Mock DB/Redis at boundary.
-- SDK tests in `tests/unit/test_sdk/` subdirectory — matches SDK's separate concern.
+- SDK tests in `tests/unit/test_sdk/` subdirectory, matches SDK's separate concern.
 
 ### Layer 2: Integration tests (`tests/integration/`)
 - Real PG + Redis via `ASGITransport` (httpx). No Docker required during test run.
@@ -21,7 +21,7 @@ Four-layer test pyramid + synthetic evaluation harness + standalone fault inject
 
 ### Layer 3: Chaos tests (`tests/chaos/`)
 - In-process fault injection: set `app.state.db._pool = None`, flush Redis cache, spawn concurrent requests.
-- No Docker manipulation needed — runs in CI without DinD.
+- No Docker manipulation needed, runs in CI without DinD.
 - Separate `tests/fault/inject.py` for Docker-based fault injection (manual runs).
 
 ### Layer 4: Synthetic evaluation (`tests/synthetic/`)

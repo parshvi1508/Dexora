@@ -7,7 +7,7 @@ Failed async tasks (attribution, drift) need to be stored for later retry. Optio
 Redis LIST at key `dexora:dlq`. JSON-encoded entries with task_type, payload, error, attempts, last_attempt_at.
 
 ## Rationale
-- No extra service — Redis already in stack
+- No extra service, Redis already in stack
 - RPUSH/LPOP = O(1) enqueue/dequeue
 - Admin endpoints for list/retry/purge
 - 7-day auto-purge via background sweep

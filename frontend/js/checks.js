@@ -140,7 +140,7 @@ function checkRow(check) {
   h('span', { class: 'check-row-head' },
     checkBadge(check),
     score && h('span', { class: 'check-score' }, score),
-    h('span', { class: 'check-agent' }, check.agent_name || '—'),
+    h('span', { class: 'check-agent' }, check.agent_name || '-'),
     timeEl(check.created_at)),
   h('span', { class: 'check-question' }, check.question || 'No question recorded'),
   isFlagged && flagged.length

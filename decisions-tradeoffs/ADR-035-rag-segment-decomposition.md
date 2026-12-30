@@ -10,8 +10,8 @@ Parse the RAG separator (`----------------`) to split system prompts into `syste
 | Segment | Content | Typical size |
 |---------|---------|-------------|
 | `system_instructions` | "Use the following pieces of context..." | ~160 chars |
-| `retrieved_context` | RAG-retrieved document chunks | 800–1700 chars |
-| `user` | The actual user query | 40–80 chars |
+| `retrieved_context` | RAG-retrieved document chunks | 800 to 1700 chars |
+| `user` | The actual user query | 40 to 80 chars |
 
 ## Why This Matters
 Attribution now answers three distinct questions:

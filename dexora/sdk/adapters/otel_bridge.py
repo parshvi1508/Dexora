@@ -1,7 +1,7 @@
 """Bridge real OpenTelemetry spans into Dexora (ADR-005: "mixed tracing" edge case).
 
 Requires opentelemetry-sdk (the `otel` extra). This module is the one place in
-the codebase that imports it — core tracing (dexora/sdk/core.py) never does,
+the codebase that imports it, core tracing (dexora/sdk/core.py) never does,
 per ADR-005. Same pattern as adapters/langchain.py hard-importing langchain_core:
 an opt-in adapter, not a dependency of the SDK itself.
 

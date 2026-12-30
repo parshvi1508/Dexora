@@ -3,7 +3,7 @@
 Covers both directions:
   - zero-dependency OTLP/JSON export (otel_export.py)
   - a real round trip through the opentelemetry SDK (otel_bridge.py), using
-    opentelemetry-sdk as a test-only dependency (pyproject `otel` extra) —
+    opentelemetry-sdk as a test-only dependency (pyproject `otel` extra),
     dexora.sdk.core itself never imports it.
 """
 

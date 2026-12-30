@@ -38,7 +38,7 @@ export async function loadHealth() {
     if (!active()) return;
     cards.append(
       card('Traces per minute', num(stats?.ingestion?.traces_per_minute)),
-      card('Failed jobs waiting', stats?.dlq_depth ?? '—', stats?.dlq_depth ? 'degraded' : ''));
+      card('Failed jobs waiting', stats?.dlq_depth ?? '-', stats?.dlq_depth ? 'degraded' : ''));
     if (stats?.dlq_depth) failedJobs(byId('failed-jobs'), active);
     const rows = Object.entries(stats?.request_latency || {});
     metricsBox.replaceChildren(rows.length ? metricsTable(rows) : h('p', { class: 'empty-hint' }, 'No metrics collected yet.'));

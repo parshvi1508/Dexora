@@ -1,11 +1,11 @@
-"""OTLP/JSON export of Dexora spans — zero dependency (ADR-005: compatible, not dependent).
+"""OTLP/JSON export of Dexora spans, zero dependency (ADR-005: compatible, not dependent).
 
 Converts Dexora's own trace/span dicts (the shape `SpanContext.to_dict()` and the
 `traces.ingest` payload already use) into the OTLP/JSON wire format described by
 opentelemetry-proto's trace.proto (ExportTraceServiceRequest). That format is what a
 real OTel Collector's `otlphttp` receiver accepts over HTTP with
 `Content-Type: application/json`, and what `opentelemetry.trace.format_trace_id` /
-`format_span_id` produce for display — so the ids emitted here use the same
+`format_span_id` produce for display, so the ids emitted here use the same
 lowercase, zero-padded hex convention OTel itself uses.
 
 This module imports nothing beyond the stdlib. It does not require
@@ -16,7 +16,7 @@ Known limitation: Dexora span/trace ids are 128-bit (uuid4().hex, 32 hex chars),
 but the OTLP spec requires an 8-byte (16 hex char) span id. We take the low 16
 hex chars of the Dexora span id as the OTLP span id. Collisions are possible in
 theory (two Dexora spans sharing their lower 64 bits) but are not a practical
-concern at Dexora's span volumes, and this only affects the exported copy —
+concern at Dexora's span volumes, and this only affects the exported copy,
 Dexora's own storage keeps the full id.
 """
 

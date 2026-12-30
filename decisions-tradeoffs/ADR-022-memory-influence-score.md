@@ -13,11 +13,11 @@ Memory influence = attribution(retrieved_chunks) / attribution(user_query). Comp
 - **Label-based**: Uses segment labels (system_prompt, user_query, retrieved, etc.) to partition scores
 
 ## Risk Levels
-- `high` (>1.0): Retrieved memory dominates response — potential hallucination from stale docs
-- `normal` (0.3–1.0): Balanced influence — healthy RAG behavior
-- `low` (<0.3): Memory barely influences — retrieval may be irrelevant or broken
-- `memory_override`: No query signal detected — all attribution on retrieved chunks
-- `no_data`: Empty attribution — cannot compute
+- `high` (>1.0): Retrieved memory dominates response, a possible hallucination from stale docs
+- `normal` (0.3 to 1.0): Balanced influence, healthy RAG behavior
+- `low` (<0.3): Memory barely influences, retrieval may be irrelevant or broken
+- `memory_override`: No query signal detected, all attribution on retrieved chunks
+- `no_data`: Empty attribution, cannot compute
 
 | Gain | Cost |
 |------|------|

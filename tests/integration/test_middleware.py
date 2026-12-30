@@ -1,4 +1,4 @@
-"""Integration: middleware tests — rate limit, payload size, CORS, gzip."""
+"""Integration: middleware tests, rate limit, payload size, CORS, gzip."""
 
 from __future__ import annotations
 

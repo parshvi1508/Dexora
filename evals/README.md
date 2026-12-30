@@ -1,18 +1,31 @@
 # Evaluation
 
+This page shows how good Dexora is, and how that was measured. Bad results are here too.
+
 Two things are measured: whether **Why?** names the real cause, and whether **Checks** finds unsupported answers.
+
+| Test | Result | State |
+|---|---|---|
+| Planted causes, 30 prompts written for this test | Why? 97%, word matching 57% | Complete |
+| Public questions about documents (HotpotQA) | Why? 70%, word matching **81%** | Older engine. The new run is not finished |
+| Support conversations from tau-bench | No result yet | The run is not finished |
+| Checks (RAGTruth) | 4 of 5 alarms were false | Partial run, 68 of 900 |
+
+**Plain text overlap**, or word matching, is the simple rival in these tests. It picks the part of the prompt that shares the most words with the answer.
 
 ## Why?
 
-**No result for the current engine yet.** The numbers below are from commit `fd0c8f7`, before ADR-071 changed when a part is blamed. 30 December 2026, `gpt-oss:20b` with Ollama on two Kaggle T4 GPUs, all 30 cases, 11 minutes.
+Commit `7c1f74d`, 30 December 2026, `gpt-oss:20b` with Ollama on two Kaggle T4 GPUs. All 30 cases ran and all 30 were scored:
 
 | Cases | Why? | Plain text overlap |
 |---|---|---|
 | Customer memory (10) | 100% | 10% |
-| Rule (10) | 85% | 60% |
+| Rule (10) | 90% | 60% |
 | Document (10) | 100% | 100% |
-| **All (30)** | **95%** | **57%** |
+| **All (30)** | **97%** | **57%** |
 
+- In 4 of the 30 cases, **Why?** also blamed a part that was not planted.
+- The engine before it (`fd0c8f7`) scored 95% on the same cases. One case more or less is about 3 points, so this is not a clear improvement.
 - The score only asks whether the planted part came first. A case where other parts share first place counts less.
 - On documents, plain text overlap does just as well, because the answer repeats the words of its source.
 - This is one run with one model. An earlier run with `qwen/qwen3.8-27b` stopped at a rate limit after 6 cases: 5 could be scored, and both methods got 4 of them.
@@ -62,17 +75,27 @@ The easiest way is [notebooks/kaggle_why_benchmarks.ipynb](../notebooks/kaggle_w
 
 One case takes about 30 to 50 calls to `XAI_LLM_API_URL`. The questions are read from huggingface.co and not stored here. Run it again to continue after a stop. The questions are a fixed random sample, so nobody can pick the good ones. The 600 or so questions that were used while the engine was built are left out. `--shard 0/2` and `--shard 1/2` split a run over two GPUs.
 
-# Detector evaluation
+## Why? on support conversations
+
+**No result yet.** `agents.py` takes random moments from recorded conversations of [tau-bench](https://github.com/sierra-research/tau-bench): support agents of a shop and an airline, with their own rules and tools. The customers are simulated. Nobody marked the causes. So the test removes the blamed part in new runs and looks whether the decision changes. It does the same with parts that other methods pick: the model is asked for its reason, words are matched, and one part is drawn at random.
+
+This test favours **Why?**, because **Why?** picks parts in a similar way. It shows whether a cause holds up when you repeat it. It does not show that a person would name the same cause.
+
+```bash
+python -m evals.agents --model openai/gpt-oss-20b --cases 60 --out agents.json
+```
+
+## Checks
 
 **No complete result yet.** Until a full run on RAGTruth is recorded here, do not quote an accuracy for Dexora.
 
 Partial run, 68 of 900 items, 11 of them hallucinated (30 December 2026, `openai/gpt-oss-120b`): AUROC 0.71 (95% interval 0.54 to 0.84), below the gate. It caught 10 of 11 hallucinated answers, but also flagged 37 of 57 good ones. Precision is 0.21: four of five flags were false alarms.
 
-## Gate
+### Gate
 
 AUROC of at least 0.75 on the RAGTruth QA test split, from a run with `"complete": true`.
 
-## Smoke set
+### Smoke set
 
 `smoke.jsonl` holds 12 hand-written cases: supported, contradicted, invented detail, wrong number, refusal, prompt injection, multiple documents. It shows that the judge works at all. It is not a benchmark, and its scores say nothing about accuracy.
 
@@ -82,7 +105,7 @@ python -m evals.run_eval --data evals/smoke.jsonl --out smoke_results.json
 
 The run sends every question, document and answer to `JUDGE_API_URL`, using the `JUDGE_*` settings from the environment. It does not need `JUDGE_ENABLED`.
 
-## RAGTruth
+### RAGTruth
 
 1. Download `response.jsonl` and `source_info.jsonl` from the `dataset` folder of [ParticleMedia/RAGTruth](https://github.com/ParticleMedia/RAGTruth).
 2. Convert them. The defaults are the QA task and the test split.
@@ -101,7 +124,7 @@ Each finished item is saved to `<out>.items.jsonl`. Run the same command again t
 
 On 30 December 2026 the [Groq limits page](https://console.groq.com/docs/rate-limits) listed 8,000 tokens a minute, 100 requests and 200,000 tokens a day for `openai/gpt-oss-120b`. The limits apply to the organisation, so more keys do not raise them. An item of this set used about 2,900 tokens, so one day covers about 68 items, and a wait after every few items is normal.
 
-## Reading the results
+### Reading the results
 
 - **Risk score:** `1 - (supported + 0.5 * unverified) / total claims`. An answer without claims has risk 0.
 - **AUROC:** the chance that a hallucinated answer gets a higher risk than a clean one. 0.5 is guessing.

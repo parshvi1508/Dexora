@@ -1,4 +1,4 @@
-"""Integration: error handling — malformed payloads, invalid UUIDs, edge cases."""
+"""Integration: error handling, malformed payloads, invalid UUIDs, edge cases."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ class TestMalformedPayloads:
             ],
         }
         resp = await client.post("/api/v1/traces/ingest", json=payload)
-        # DB CHECK constraint will catch this — expect 500 from unhandled DB error
+        # DB CHECK constraint will catch this, expect 500 from unhandled DB error
         # or the endpoint handles it gracefully
         assert resp.status_code in (422, 500, 201)
 

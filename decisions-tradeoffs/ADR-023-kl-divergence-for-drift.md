@@ -7,7 +7,7 @@ Need to detect when an agent's attribution patterns shift over time. Options: KL
 KL divergence with epsilon smoothing and max(0.0) clamping.
 
 ## Rationale
-- **Sensitive to changes**: KL is asymmetric — detects even subtle distribution shifts
+- **Sensitive to changes**: KL is asymmetric and detects even subtle distribution shifts
 - **Standard in ML**: Well-understood, easy to explain in portfolio context
 - **Cheap**: O(n) computation, handles 10K distributions in <1s
 - **Epsilon smoothing**: Prevents log(0) with 1e-10 additive constant

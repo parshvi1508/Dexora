@@ -1,5 +1,5 @@
 """Internal self-observability: ingestion rate, DLQ depth, DB pool stats,
-redis connectivity, and request latency — distinct from the customer-facing
+redis connectivity, and request latency, distinct from the customer-facing
 trace/span data exposed under /traces, /attribution, /drift.
 
 GET /api/v1/health already reports a yes/no up-or-down; GET /api/v1/metrics

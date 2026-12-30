@@ -1,7 +1,7 @@
 """In-process self-observability: ingestion rate, distinct from customer-facing
 trace data (see dexora/server/api/observability.py for the aggregated endpoint).
 
-Process-local, not shared across workers — consistent with this project's
+Process-local, not shared across workers, consistent with this project's
 single-process deployment target (see decisions-tradeoffs/); a multi-worker
 deployment would need this moved into Redis, the same way DLQ depth already
 lives there rather than in-process.

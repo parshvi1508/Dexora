@@ -10,7 +10,7 @@ Vanilla HTML + CSS + JavaScript for MVP dashboard. No build step. Single `index.
 - **Zero build step**: Open `index.html` in browser or serve via FastAPI. Works immediately
 - **User redesigning later**: Framework investment wasted if UI gets rewritten. Vanilla = disposable scaffold
 - **Asset integration**: Theme images and video (`assets/`) load directly via relative paths
-- **FastAPI serves it**: `app.mount("/", StaticFiles(...))` — no separate frontend server needed
+- **FastAPI serves it**: `app.mount("/", StaticFiles(...))`, no separate frontend server needed
 - **Migration path**: When React redesign happens, API client code and component structure transfer directly
 
 ## Tradeoffs

@@ -1,7 +1,7 @@
 """Kaggle workflow: export traces for GPU-based attention extraction, import results.
 
-GET  /api/v1/traces/export?needs_attribution=true  — export traces needing deep analysis
-POST /api/v1/attributions/import                    — import Kaggle-computed attributions
+GET  /api/v1/traces/export?needs_attribution=true: export traces needing deep analysis
+POST /api/v1/attributions/import: import Kaggle-computed attributions
 """
 
 from __future__ import annotations

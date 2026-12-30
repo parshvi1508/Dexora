@@ -66,7 +66,7 @@ export function errorState(message, onRetry) {
 const UUID = /^[0-9a-f]{8}-?([0-9a-f]{4}-?){3}[0-9a-f]{12}$/i;
 export const isUuid = (value) => typeof value === 'string' && UUID.test(value);
 
-export const shortId = (id) => str(id).slice(0, 8) || '—';
+export const shortId = (id) => str(id).slice(0, 8) || '-';
 
 function parseTime(value) {
   const ms = typeof value === 'string' ? Date.parse(value) : NaN;
@@ -75,7 +75,7 @@ function parseTime(value) {
 
 export function timeEl(value) {
   const ms = parseTime(value);
-  if (ms === null) return h('span', {}, '—');
+  if (ms === null) return h('span', {}, '-');
   const mins = Math.floor((Date.now() - ms) / 60000);
   let label = 'just now';
   if (mins >= 1440) label = `${Math.floor(mins / 1440)}d ago`;
@@ -93,7 +93,7 @@ export function durationMs(start, end) {
 }
 
 export function formatMs(ms) {
-  if (ms === null) return '—';
+  if (ms === null) return '-';
   if (ms < 1000) return `${Math.round(ms)} ms`;
   if (ms < 59950) return `${(ms / 1000).toFixed(1)} s`;
   const seconds = Math.round(ms / 1000);

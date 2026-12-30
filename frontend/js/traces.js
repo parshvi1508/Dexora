@@ -80,11 +80,11 @@ function traceRow(t) {
   const href = isUuid(t.id) ? `#/traces/${t.id}` : '#/';
   return h('tr', { onClick: (e) => { if (!e.target.closest('a')) navigate(href); } },
     h('td', {}, statusBadge(t.status)),
-    h('td', {}, t.agent_name || '—'),
+    h('td', {}, t.agent_name || '-'),
     h('td', { class: 'mono' }, h('a', { href, title: str(t.id) }, shortId(t.id))),
     h('td', { class: 'mono' }, formatMs(durationMs(t.started_at, t.ended_at))),
-    h('td', { class: 'mono col-optional' }, num(t.total_tokens) ? num(t.total_tokens).toLocaleString() : '—'),
-    h('td', { class: 'col-optional' }, t.model_used || '—'),
+    h('td', { class: 'mono col-optional' }, num(t.total_tokens) ? num(t.total_tokens).toLocaleString() : '-'),
+    h('td', { class: 'col-optional' }, t.model_used || '-'),
     h('td', {}, timeEl(t.started_at)));
 }
 
@@ -120,8 +120,8 @@ export async function loadTraceDetail(traceId) {
       metaCard('Agent', t.agent_name),
       metaCard('Status', statusBadge(t.status)),
       metaCard('Duration', formatMs(durationMs(t.started_at, t.ended_at)), 'mono'),
-      metaCard('Model', t.model_used || '—'),
-      metaCard('Tokens', num(t.total_tokens) ? num(t.total_tokens).toLocaleString() : '—', 'mono'),
+      metaCard('Model', t.model_used || '-'),
+      metaCard('Tokens', num(t.total_tokens) ? num(t.total_tokens).toLocaleString() : '-', 'mono'),
       cost > 0 && metaCard('Cost', `$${cost.toFixed(4)}`, 'mono'),
       metaCard('Started', timeEl(t.started_at))),
     h('section', { class: 'spans-container glass-panel' },

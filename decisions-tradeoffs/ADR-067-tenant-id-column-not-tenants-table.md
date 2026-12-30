@@ -13,7 +13,7 @@ read key B's traces.
 Add a plain `tenant_id TEXT` column to `api_keys`, `traces`, and `spans`
 (migration 005) instead of a normalized `tenants` table with a foreign key.
 `tenant_id` is an opaque string assigned to an API key at creation time (no
-endpoint exists yet to create keys outside direct DB inserts — same gap as
+endpoint exists yet to create keys outside direct DB inserts, same gap as
 before this ADR); every row written by `ingest_trace` inherits the tenant of
 the authenticated key, and every read path filters on it.
 
@@ -21,7 +21,7 @@ the authenticated key, and every read path filters on it.
 - **api_keys.tenant_id**: set once per key, immutable after creation.
 - **traces.tenant_id / spans.tenant_id**: copied from `AuthContext.tenant_id`
   at ingest time, not trusted from the request payload (a client cannot spoof
-  another tenant by putting `tenant_id` in the JSON body — there is no such
+  another tenant by putting `tenant_id` in the JSON body. There is no such
   field in `TraceIngest`).
 - **dexora/server/core/auth.py**: `verify_api_key` now returns an `AuthContext`
   (scope + tenant_id + key_id) instead of a bare scope string, so every
@@ -37,7 +37,7 @@ the authenticated key, and every read path filters on it.
 - `attribution:ready` / `drift:alert` events (published by `pipeline.py` /
   `xai.py` / `drift.py`, out of scope for this change) do not yet carry a
   `tenant_id`. `ConnectionManager.broadcast` fans those out to all connections
-  unfiltered, same as before — tenant isolation here currently only covers
+  unfiltered, same as before. Tenant isolation here currently only covers
   `trace:new`. Follow-up: thread `tenant_id` through those modules' payloads
   too.
 - No admin endpoint creates tenant-scoped keys yet; provisioning is still a

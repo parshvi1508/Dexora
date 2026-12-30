@@ -3,7 +3,7 @@
 ## Context
 `GET /api/v1/health` reports up/down for DB and Redis; `GET /api/v1/metrics`
 reports request-latency percentiles. Neither reports ingestion throughput,
-DLQ depth, or DB pool occupancy — the numbers an operator needs to tell
+DLQ depth, or DB pool occupancy, the numbers an operator needs to tell
 "ingestion stalled" from "ingestion is just slow" apart, and distinct from
 the customer-facing trace/span data under `/traces`, `/attribution`, `/drift`.
 
@@ -15,7 +15,7 @@ ingestion rate (new `core/selfmetrics.py`), DLQ depth (reads
 tasks, and the existing request-latency table from `main.py`.
 
 `IngestionMeter` (`core/selfmetrics.py`) is a process-local, lock-protected
-sliding window — not Redis-backed. The one call site that feeds it
+sliding window, not Redis-backed. The one call site that feeds it
 (`api/traces.py::ingest_trace`) gets exactly two added lines (one import, one
 `record_ingest(...)` call) specifically to stay inside the "trivial,
 isolated instrumentation hook" boundary while another workstream is actively
@@ -34,7 +34,7 @@ changing that file's status-handling logic.
 | Gain | Cost |
 |------|------|
 | Near-zero overhead (in-memory, no extra I/O) | Resets on process restart; not meaningful behind multiple workers |
-| No new infra dependency | Doesn't survive a crash — can't diagnose what happened just before one |
+| No new infra dependency | Doesn't survive a crash, can't diagnose what happened just before one |
 | Minimal, isolated touch to the actively-changing `api/traces.py` | Depends on `pipeline.DLQ_KEY` staying a Redis list key (already an existing coupling via `api/admin.py`) |
 
 ## As merged

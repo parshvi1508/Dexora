@@ -1,4 +1,4 @@
-"""Chaos: Redis unavailability. API must degrade gracefully — no cache, no WS events, but still serves."""
+"""Chaos: Redis unavailability. API must degrade gracefully, no cache, no WS events, but still serves."""
 
 from __future__ import annotations
 

@@ -51,7 +51,7 @@ class TestDurabilityAcrossCrash:
         entry_id = await redis_client.xadd(stream, {"trace_id": trace_id})
         assert entry_id
 
-        # worker-1 reads the message (now pending/unacked) and then "crashes" —
+        # worker-1 reads the message (now pending/unacked) and then "crashes",
         # it never calls _process_trace and never acks.
         entries = await redis_client.xreadgroup(stream, GROUP, "worker-1", count=10, block_ms=100)
         assert [e[0] for e in entries] == [entry_id]

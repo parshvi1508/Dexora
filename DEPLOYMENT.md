@@ -1,6 +1,17 @@
 # Deployment
 
-**Tested on Render with Neon** on 30 December 2026: keys, traces, live updates, checks with a Groq judge, deletion, the demo and **Why?**. A complete GitHub sign-in and the Langfuse import have only been tested on a local server with made-up answers. Other hosts are untested. The first request after a sleep can get a 502 from Render; try again after a minute.
+This page shows how to put Dexora on the internet.
+
+```mermaid
+flowchart LR
+    U["Visitors and your agents"] --> R["Render: web page and API"]
+    R --> N[("Neon: Postgres database")]
+    R --> G["Groq: runs the model"]
+    R -. "optional" .-> S[("Upstash: Redis")]
+    H["GitHub: push to master"] -- "tests pass" --> R
+```
+
+**Tested on Render with Neon** on 30 December 2026: keys, traces, live updates, checks with a Groq judge, deletion, the demo and **Why?**. GitHub sign-in works there too. The Langfuse import has only been tested with made-up answers. Other hosts are untested. The first request after a sleep can get a 502 from Render; try again after a minute.
 
 ## What it needs
 
@@ -41,9 +52,21 @@ Render runs the server, which is the API and the web page together. Neon stores 
 
 While the service sleeps, checks and explanations that are still waiting do not run. They continue when it wakes. To avoid the slow first request, let an uptime monitor open `/api/v1/live` every 10 minutes. That uses about 730 of the 750 free hours a month, so run no other free service in the same account, and it does not wake the database. A long-running app keeps retrying its traces, but a short script can exit before the service is awake and lose them: open the site once before you run such a script.
 
+## Use your own domain
+
+This example uses `dexora.example.com`. A subdomain is easier than a whole domain, and your main site can stay where it is.
+
+1. **Render.** Open the service, then **Settings > Custom Domains**. Add `dexora.example.com`.
+2. **DNS.** Where your domain is managed, add a `CNAME` record. Name: `dexora`. Value: `YOUR-SERVICE.onrender.com`.
+3. **Render.** Choose **Verify**. Render then makes the HTTPS certificate by itself. This can take some minutes.
+4. **GitHub.** In your OAuth app, change the homepage and the callback URL to the new address: `https://dexora.example.com/api/v1/auth/github/callback`. Do this right after step 3, because GitHub sends people to the first callback URL of the app. Sign-in then works only from the new address.
+5. **Check.** Open the new address, sign in with GitHub, and open the demo.
+
+Agents that send runs to the old address keep working, as long as the Render subdomain is on. On 30 December 2026 the free Render plan included two custom domains.
+
 ## Your own server
 
-1. Follow the quickstart in [README.md](README.md). Leave `DEXORA_BIND` at `127.0.0.1`.
+1. Follow the [quickstart](docs/setup.md#quickstart). Leave `DEXORA_BIND` at `127.0.0.1`.
 2. Put an HTTPS reverse proxy (Caddy, nginx) in front of `127.0.0.1:8000`. It must pass WebSocket upgrades for `/api/v1/ws/traces`. Keep that path out of access logs, because its URL carries the admin key.
 3. If the proxy overwrites `X-Forwarded-For`, set `TRUST_PROXY_HEADERS=true`. Otherwise every client shares one rate limit.
 4. Back up the database:
@@ -82,7 +105,7 @@ curl https://your-host/api/v1/health
    pip install "dexora[server]"
    dexora create-key --scope ingest --name myapp
    ```
-3. Send the README's example trace with `endpoint` set to your host.
+3. Send the example run from [step 6 of the quickstart](docs/setup.md#quickstart) with `endpoint` set to your host.
 4. If the judge is on, confirm that the trace gets a check.
 
 ## Release the SDK to PyPI

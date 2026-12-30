@@ -3,18 +3,18 @@
 ## Context
 ADR-005 commits to "OTel-compatible, not dependent": the schema already matches
 OTel's field names, with an export adapter promised "later." Implementing that
-adapter raises the same tension ADR-005 already flagged — a useful OTel
+adapter raises the same tension ADR-005 already flagged, a useful OTel
 integration wants the real `opentelemetry-sdk` (SpanProcessor interfaces,
 `ReadableSpan`, id formatting helpers), but core tracing (`dexora/sdk/core.py`)
 must stay free of it.
 
 ## Decision
 Split the adapter into two independent modules under `dexora/sdk/adapters/`:
-- `otel_export.py` — pure stdlib. Converts Dexora span/trace dicts into
+- `otel_export.py`: pure stdlib. Converts Dexora span/trace dicts into
   OTLP/JSON (`ExportTraceServiceRequest`) shape, postable to a real collector's
   `otlphttp` receiver. No third-party import, so it works even where
-  `opentelemetry-sdk` isn't installed — same promise ADR-005 makes for core.
-- `otel_bridge.py` — hard-imports `opentelemetry-sdk` (new `otel` extra), same
+  `opentelemetry-sdk` isn't installed, same promise ADR-005 makes for core.
+- `otel_bridge.py`: hard-imports `opentelemetry-sdk` (new `otel` extra), same
   pattern as `adapters/langchain.py` hard-importing `langchain_core`. Provides
   `DexoraSpanProcessor`, which forwards real OTel spans into a `DexoraClient`,
   correlated by trace id (both use the same 32-hex-char format already).
