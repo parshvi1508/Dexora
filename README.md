@@ -76,7 +76,9 @@ Every call of `choose` now shows up in Dexora, and you can ask **Why?** on it. D
 
 It was tested with 30 prompts that have one planted cause each. Dexora put the right part first in **97%** of them. Matching words between the prompt and the answer found **57%**.
 
-Please read that number with care. The 30 prompts were written for this test, and it used one model. On public questions about documents, an older version of Dexora lost to word matching, 70% to 81%. All results, also the bad ones, are in [evals](https://github.com/parshvi1508/Dexora/blob/master/evals/README.md).
+Please read that number with care. The 30 prompts were written for this test, and it used one model. On 57 decisions from simulated support conversations ([tau-bench](https://github.com/sierra-research/tau-bench)), leaving out the part that Dexora blamed changed the decision in **91%** of new runs. When the model was simply asked for its reason, that part changed it in **58%**. This test looks for causes in a way that is close to how Dexora works, so it favours Dexora.
+
+On public questions about documents, an older version of Dexora lost to word matching, 70% to 81%. All results, also the bad ones, are in [evals](https://github.com/parshvi1508/Dexora/blob/master/evals/README.md).
 
 ## What it cannot do
 

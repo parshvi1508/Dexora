@@ -8,7 +8,7 @@ Two things are measured: whether **Why?** names the real cause, and whether **Ch
 |---|---|---|
 | Planted causes, 30 prompts written for this test | Why? 97%, word matching 57% | Complete |
 | Public questions about documents (HotpotQA) | Why? 70%, word matching **81%** | Older engine. The new run is not finished |
-| Support conversations from tau-bench | No result yet | The run is not finished |
+| Support conversations from tau-bench | The decision changes without the blamed part: Why? 91%, asking the model for its reason 58% | Complete |
 | Checks (RAGTruth) | 4 of 5 alarms were false | Partial run, 68 of 900 |
 
 **Plain text overlap**, or word matching, is the simple rival in these tests. It picks the part of the prompt that shares the most words with the answer.
@@ -77,7 +77,23 @@ One case takes about 30 to 50 calls to `XAI_LLM_API_URL`. The questions are read
 
 ## Why? on support conversations
 
-**No result yet.** `agents.py` takes random moments from recorded conversations of [tau-bench](https://github.com/sierra-research/tau-bench): support agents of a shop and an airline, with their own rules and tools. The customers are simulated. Nobody marked the causes. So the test removes the blamed part in new runs and looks whether the decision changes. It does the same with parts that other methods pick: the model is asked for its reason, words are matched, and one part is drawn at random.
+Commit `7c1f74d`, 31 December 2026, `gpt-oss:20b` with Ollama on two Kaggle T4 GPUs. All 60 cases ran and 57 could be explained. In 2 the decision did not repeat, and in 1 the answer was "not sure".
+
+How often does the decision change in new runs, when the part that a method picked is left out?
+
+| Method | All (57) | 95% interval | Only tool calls (26) |
+|---|---|---|---|
+| **Why?** | **91%** | 83 to 97 | **81%** |
+| Ask the model for its reason | 58% | 45 to 70 | 35% |
+| Plain text overlap | 52% | 39 to 64 | 27% |
+| A random part | 31% | 20 to 43 | 9% |
+
+- **Why?** picked a part in 52 of the 57 cases. The other 5 count as 0. When it did pick a part, the decision changed 99% of the time.
+- The lead over asking the model is 33 points, with an interval of 21 to 46.
+- **It misses some causes.** A part that **Why?** called harmless still changed the decision in 23% of the new runs. So "harmless" means "we saw no clear effect", not "it has no effect".
+- This is one run with one model.
+
+`agents.py` takes random moments from recorded conversations of [tau-bench](https://github.com/sierra-research/tau-bench): support agents of a shop and an airline, with their own rules and tools. The customers are simulated. Nobody marked the causes. So the test removes the blamed part in new runs and looks whether the decision changes. It does the same with parts that other methods pick: the model is asked for its reason, words are matched, and one part is drawn at random.
 
 This test favours **Why?**, because **Why?** picks parts in a similar way. It shows whether a cause holds up when you repeat it. It does not show that a person would name the same cause.
 
