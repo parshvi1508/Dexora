@@ -1,5 +1,7 @@
 # ADR-004: XAI Computation Strategy (Dual Path)
 
+**Status**: Replaced by ADR-068 and ADR-073 (30 December 2026).
+
 ## Context
 Attribution requires either API-based perturbation (universal, slow) or attention extraction (fast, requires open-weight model). Strategy pattern enables runtime selection.
 

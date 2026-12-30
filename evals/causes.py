@@ -146,8 +146,8 @@ async def run_case(case: dict, model: str) -> dict:
 
 def summary(cases: list[dict], done: dict[str, dict], model: str) -> dict:
     scored = [(cases[int(n)], r) for n, r in done.items() if r["status"] == "ok"]
-    # A decision that does not repeat gives no explanation, so it counts as a miss.
-    missed = sum(r["status"] == "not_reproduced" for r in done.values())
+    # A decision that does not repeat, or an answer of "not sure", names no cause: a miss.
+    missed = sum(r["status"] in ("not_reproduced", "not_sure") for r in done.values())
 
     def rate(key: str, family: str | None = None) -> float | None:
         values = [r[key] for c, r in scored if family in (None, c["family"])]
@@ -160,7 +160,7 @@ def summary(cases: list[dict], done: dict[str, dict], model: str) -> dict:
         "complete": len(done) == len(cases),
         "cases": len(cases),
         "scored": total,
-        "not_reproduced": missed,
+        "not_reproduced_or_not_sure": missed,
         "model_ignored_the_plant": sum(
             r["status"] == "model_ignored_the_plant" for r in done.values()
         ),

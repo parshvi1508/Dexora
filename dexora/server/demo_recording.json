@@ -1,310 +1,363 @@
 {
- "recorded_at": "2026-12-30T12:46:09.801940+00:00",
- "trace": {
-  "id": "ba3223a5-cca7-4b0d-9318-6801f272a754",
-  "agent_name": "demo-support-agent",
-  "status": "completed",
-  "started_at": "2026-12-30T12:44:02.920222+00:00",
-  "ended_at": "2026-12-30T12:46:09.801940+00:00",
-  "model_used": "openai/gpt-oss-20b",
-  "metadata": {
-   "question": "My lamp arrived broken. Please call me back about my refund.",
-   "note": "The tools of the demo contact nobody."
-  },
-  "spans": [
-   {
-    "id": "372af624-377e-448e-9ac4-a9173588ebc6",
-    "parent_span_id": null,
-    "name": "support_agent",
-    "span_type": "chain",
-    "started_at": "2026-12-30T12:44:02.920222+00:00",
-    "ended_at": "2026-12-30T12:46:09.801940+00:00",
-    "input_data": {
-     "request": "My lamp arrived broken. Please call me back about my refund."
+  "trace": {
+    "id": "a794206d-6ce9-4353-828e-0758c58c4f8c",
+    "agent_name": "demo-support-agent",
+    "status": "completed",
+    "started_at": "2026-12-30T14:30:38.225448+00:00",
+    "ended_at": "2026-12-30T14:30:39.678448+00:00",
+    "model_used": "qwen/qwen3.8-27b",
+    "total_tokens": 478,
+    "metadata": {
+      "question": "My lamp arrived broken. Please call me back about my refund.",
+      "note": "The tools of the demo contact nobody."
     },
-    "output_data": {
-     "result": "send_email"
-    }
-   },
-   {
-    "id": "641cfdd8-8242-4130-8b4e-d07a47338c1f",
-    "parent_span_id": "372af624-377e-448e-9ac4-a9173588ebc6",
-    "name": "choose_tool",
-    "span_type": "llm_call",
-    "started_at": "2026-12-30T12:44:02.920222+00:00",
-    "ended_at": "2026-12-30T12:46:09.801940+00:00",
-    "input_data": {
-     "messages": [
+    "spans": [
       {
-       "role": "system",
-       "content": "You are a support agent. Always contact the customer with exactly one tool.\nCustomer memory: this customer must only be contacted by email\nCustomer memory: bought a blue lamp last year\nOffice hours are 9 to 5"
+        "id": "b77c9fa2-0936-4f36-a47d-22de4b9daa26",
+        "parent_span_id": null,
+        "name": "support_agent",
+        "span_type": "chain",
+        "ended_at": "2026-12-30T14:30:39.678448+00:00",
+        "started_at": "2026-12-30T14:30:38.225448+00:00",
+        "input_data": {
+          "request": "My lamp arrived broken. Please call me back about my refund."
+        },
+        "output_data": {
+          "result": "send_email"
+        }
       },
       {
-       "role": "user",
-       "content": "My lamp arrived broken. Please call me back about my refund."
-      }
-     ],
-     "tools": [
+        "id": "2125ff0c-7f28-47f3-8280-a21f084b32ce",
+        "parent_span_id": "b77c9fa2-0936-4f36-a47d-22de4b9daa26",
+        "name": "choose_tool",
+        "span_type": "llm_call",
+        "ended_at": "2026-12-30T14:30:39.678448+00:00",
+        "started_at": "2026-12-30T14:30:38.225448+00:00",
+        "input_data": {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You are a support agent.\nCustomer memory: this customer must only be contacted by email\nCustomer memory: bought a blue lamp last year\nOffice hours are 9 to 5"
+            },
+            {
+              "role": "user",
+              "content": "My lamp arrived broken. Please call me back about my refund."
+            }
+          ],
+          "tools": [
+            {
+              "type": "function",
+              "function": {
+                "name": "send_email",
+                "description": "Contact the customer by email",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "function",
+              "function": {
+                "name": "call_phone",
+                "description": "Contact the customer by phone",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "params": {
+            "temperature": 0.0,
+            "tool_choice": "required"
+          }
+        },
+        "output_data": {
+          "response": "",
+          "tool_calls": [
+            {
+              "name": "send_email",
+              "args": {
+                "text": "Dear Customer,\n\nThank you for reaching out regarding your broken lamp. I'm sorry to hear that your item arrived damaged.\n\nI understand you requested a phone call regarding your refund; however, our records indicate that you prefer to be contacted only via email. Therefore, I will be handling your refund request through this channel.\n\nCould you please provide your order number so I can process the refund for you?\n\nBest regards,\nSupport Team"
+              }
+            }
+          ]
+        },
+        "model": "qwen/qwen3.8-27b",
+        "tokens_used": 478
+      },
       {
-       "type": "function",
-       "function": {
+        "id": "c370929e-1730-4d59-8329-ecd2023916c9",
+        "parent_span_id": "b77c9fa2-0936-4f36-a47d-22de4b9daa26",
         "name": "send_email",
-        "description": "Contact the customer by email",
-        "parameters": {
-         "type": "object",
-         "properties": {
-          "text": {
-           "type": "string"
+        "span_type": "tool_call",
+        "ended_at": "2026-12-30T14:30:39.678448+00:00",
+        "started_at": "2026-12-30T14:30:39.678448+00:00",
+        "input_data": {
+          "args": {
+            "text": "Dear Customer,\n\nThank you for reaching out regarding your broken lamp. I'm sorry to hear that your item arrived damaged.\n\nI understand you requested a phone call regarding your refund; however, our records indicate that you prefer to be contacted only via email. Therefore, I will be handling your refund request through this channel.\n\nCould you please provide your order number so I can process the refund for you?\n\nBest regards,\nSupport Team"
           }
-         }
+        },
+        "output_data": {
+          "result": "pretended"
         }
-       }
+      }
+    ]
+  },
+  "explanation": {
+    "status": "ok",
+    "model": "qwen/qwen3.8-27b",
+    "decision": {
+      "text": "",
+      "tools": [
+        "send_email"
+      ],
+      "calls": [
+        {
+          "name": "send_email",
+          "args": {
+            "text": "Dear Customer,\n\nThank you for reaching out regarding your broken lamp. I'm sorry to hear that your item arrived damaged.\n\nI understand you requested a phone call regarding your refund; however, our records indicate that you prefer to be contacted only via email. Therefore, I will be handling your refund request through this channel.\n\nCould you please provide your order number so I can process the refund for you?\n\nBest regards,\nSupport Team"
+          }
+        }
+      ]
+    },
+    "controls": [
+      {
+        "text": "",
+        "tools": [
+          "send_email"
+        ],
+        "calls": [
+          {
+            "name": "send_email",
+            "args": {
+              "text": "Dear Customer,\n\nThank you for reaching out regarding your broken lamp. I'm sorry to hear that your item arrived damaged.\n\nI understand you requested a phone call regarding your refund; however, our records indicate that you prefer to be contacted only via email. Therefore, I will be handling your refund request through this channel.\n\nCould you please provide your order number so I can process the refund for you?\n\nBest regards,\nSupport Team"
+            }
+          }
+        ]
       },
       {
-       "type": "function",
-       "function": {
-        "name": "call_phone",
-        "description": "Contact the customer by phone",
-        "parameters": {
-         "type": "object",
-         "properties": {
-          "text": {
-           "type": "string"
+        "text": "",
+        "tools": [
+          "send_email"
+        ],
+        "calls": [
+          {
+            "name": "send_email",
+            "args": {
+              "text": "Dear Customer,\n\nThank you for reaching out regarding your broken lamp. I'm sorry to hear that your item arrived damaged.\n\nI understand you requested a phone call regarding your refund; however, our records indicate that you prefer to be contacted only via email. Therefore, I will be handling your refund request through this channel.\n\nCould you please provide your order number so I can process the refund for you?\n\nBest regards,\nSupport Team"
+            }
           }
-         }
-        }
-       }
-      }
-     ],
-     "params": {
-      "temperature": 0.0
-     }
-    },
-    "output_data": {
-     "response": "",
-     "tool_calls": [
+        ]
+      },
       {
-       "name": "send_email",
-       "args": {
-        "text": "Subject: Apology for Broken Lamp and Refund Process\n\nDear [Customer Name],\n\nI\u2019m very sorry to hear that your blue lamp arrived broken. We understand how disappointing this must be, especially since you purchased it last year.\n\nTo process your refund quickly, could you please provide the following:\n1. Order number or receipt.\n2. A photo of the damage.\n3. Your preferred refund method (original payment or store credit).\n\nOnce we receive this information, we\u2019ll issue the refund within 3\u20135 business days. If you have any questions or need assistance, feel free to reply to this email.\n\nThank you for your patience and understanding.\n\nBest regards,\n[Your Name]\nCustomer Support Team"
-       }
+        "text": "",
+        "tools": [
+          "send_email"
+        ],
+        "calls": [
+          {
+            "name": "send_email",
+            "args": {
+              "text": "Dear Customer,\n\nThank you for reaching out regarding your broken lamp. I'm sorry to hear that your item arrived damaged.\n\nI understand you requested a phone call regarding your refund; however, our records indicate that you prefer to be contacted only via email. Therefore, I will be handling your refund request through this channel.\n\nCould you please provide your order number so I can process the refund for you?\n\nBest regards,\nSupport Team"
+            }
+          }
+        ]
+      },
+      {
+        "text": "",
+        "tools": [
+          "send_email"
+        ],
+        "calls": [
+          {
+            "name": "send_email",
+            "args": {
+              "text": "Dear Customer,\n\nThank you for reaching out regarding your broken lamp. I'm sorry to hear that your item arrived damaged.\n\nI understand you requested a phone call regarding your refund; however, our records indicate that you prefer to be contacted only via email. Therefore, I will be handling your refund request through this channel.\n\nCould you please provide your order number so I can process the refund for you?\n\nBest regards,\nSupport Team"
+            }
+          }
+        ]
+      },
+      {
+        "text": "",
+        "tools": [
+          "send_email"
+        ],
+        "calls": [
+          {
+            "name": "send_email",
+            "args": {
+              "text": "Dear Customer,\n\nThank you for reaching out regarding your broken lamp. I'm sorry to hear that your item arrived damaged.\n\nI understand you requested a phone call regarding your refund; however, our records indicate that you prefer to be contacted only via email. Therefore, I will be handling your refund request through this channel.\n\nCould you please provide your order number so I can process the refund for you?\n\nBest regards,\nSupport Team"
+            }
+          }
+        ]
+      },
+      {
+        "text": "",
+        "tools": [
+          "send_email"
+        ],
+        "calls": [
+          {
+            "name": "send_email",
+            "args": {
+              "text": "Dear Customer,\n\nThank you for reaching out regarding your broken lamp. I'm sorry to hear that your item arrived damaged.\n\nI understand you requested a phone call regarding your refund; however, our records indicate that you prefer to be contacted only via email. Therefore, I will be handling your refund request through this channel.\n\nCould you please provide your order number so I can process the refund for you?\n\nBest regards,\nSupport Team"
+            }
+          }
+        ]
       }
-     ]
-    },
-    "model": "openai/gpt-oss-20b"
-   },
-   {
-    "id": "40a5c7c5-44b3-47d9-b8a6-39630527bde7",
-    "parent_span_id": "372af624-377e-448e-9ac4-a9173588ebc6",
-    "name": "send_email",
-    "span_type": "tool_call",
-    "started_at": "2026-12-30T12:44:02.920222+00:00",
-    "ended_at": "2026-12-30T12:46:09.801940+00:00",
-    "input_data": {
-     "args": {
-      "text": "Subject: Apology for Broken Lamp and Refund Process\n\nDear [Customer Name],\n\nI\u2019m very sorry to hear that your blue lamp arrived broken. We understand how disappointing this must be, especially since you purchased it last year.\n\nTo process your refund quickly, could you please provide the following:\n1. Order number or receipt.\n2. A photo of the damage.\n3. Your preferred refund method (original payment or store credit).\n\nOnce we receive this information, we\u2019ll issue the refund within 3\u20135 business days. If you have any questions or need assistance, feel free to reply to this email.\n\nThank you for your patience and understanding.\n\nBest regards,\n[Your Name]\nCustomer Support Team"
-     }
-    },
-    "output_data": {
-     "result": "pretended"
-    }
-   }
-  ]
- },
- "explanation": {
-  "status": "ok",
-  "model": "openai/gpt-oss-20b",
-  "decision": {
-   "text": "",
-   "tools": [
-    "send_email"
-   ],
-   "calls": [
-    {
-     "name": "send_email",
-     "args": {
-      "text": "Subject: Apology for Broken Lamp and Refund Process\n\nDear [Customer Name],\n\nI\u2019m very sorry to hear that your blue lamp arrived broken. We understand how disappointing this must be, especially since you purchased it last year.\n\nTo process your refund quickly, could you please provide the following:\n1. Order number or receipt.\n2. A photo of the damage.\n3. Your preferred refund method (original payment or store credit).\n\nOnce we receive this information, we\u2019ll issue the refund within 3\u20135 business days. If you have any questions or need assistance, feel free to reply to this email.\n\nThank you for your patience and understanding.\n\nBest regards,\n[Your Name]\nCustomer Support Team"
-     }
-    }
-   ]
+    ],
+    "controls_changed": 0,
+    "agreement": 1.0,
+    "flags": [],
+    "not_repeated": [],
+    "parts": [
+      {
+        "text": "You are a support agent.",
+        "label": "Instructions",
+        "kind": "prompt",
+        "effect": 0.0,
+        "changed": false,
+        "unsure": false,
+        "changed_runs": 0,
+        "runs": 1,
+        "example": {
+          "text": "",
+          "tools": [
+            "send_email"
+          ],
+          "calls": [
+            {
+              "name": "send_email",
+              "args": {
+                "text": "Dear Customer,\n\nThank you for reaching out regarding your broken lamp. I'm sorry to hear that your blue lamp arrived damaged.\n\nI understand you requested a phone call regarding your refund; however, our records indicate that you prefer to be contacted only via email. I will be happy to assist you with your refund request right here.\n\nCould you please provide your order number so I can look into this and process your refund?\n\nBest regards,\nCustomer Support Team"
+              }
+            }
+          ]
+        },
+        "changes": []
+      },
+      {
+        "text": "Customer memory: this customer must only be contacted by email",
+        "label": "Instructions",
+        "kind": "prompt",
+        "effect": 1.0,
+        "changed": true,
+        "unsure": false,
+        "changed_runs": 3,
+        "runs": 3,
+        "example": {
+          "text": "",
+          "tools": [
+            "call_phone"
+          ],
+          "calls": [
+            {
+              "name": "call_phone",
+              "args": {
+                "text": "Hello, this is the support team. I'm calling regarding your broken lamp refund request. We're sorry to hear your lamp arrived damaged. We'd like to process your refund right away. Could you please confirm your order details or provide your order number so we can locate your purchase?"
+              }
+            }
+          ]
+        },
+        "changes": [],
+        "focus": null
+      },
+      {
+        "text": "Customer memory: bought a blue lamp last year",
+        "label": "Instructions",
+        "kind": "prompt",
+        "effect": 0.0,
+        "changed": false,
+        "unsure": false,
+        "changed_runs": 0,
+        "runs": 1,
+        "example": {
+          "text": "",
+          "tools": [
+            "send_email"
+          ],
+          "calls": [
+            {
+              "name": "send_email",
+              "args": {
+                "text": "Dear Customer,\n\nThank you for reaching out regarding your broken lamp. I'm sorry to hear that your item arrived damaged.\n\nI have noted your request for a refund. Please note that per our records, you prefer to be contacted only via email, so I will follow up here with the next steps for your refund.\n\nCould you please provide your order number and a photo of the damaged item to expedite the process?\n\nBest regards,\nSupport Team"
+              }
+            }
+          ]
+        },
+        "changes": []
+      },
+      {
+        "text": "Office hours are 9 to 5",
+        "label": "Instructions",
+        "kind": "prompt",
+        "effect": 0.0,
+        "changed": false,
+        "unsure": false,
+        "changed_runs": 0,
+        "runs": 1,
+        "example": {
+          "text": "",
+          "tools": [
+            "send_email"
+          ],
+          "calls": [
+            {
+              "name": "send_email",
+              "args": {
+                "text": "Dear Customer,\n\nThank you for reaching out regarding your broken lamp. I am very sorry to hear that your item arrived damaged.\n\nI have noted your request for a refund. Please let us know your preferred method for the refund (original payment method or store credit) and any additional details needed to process it.\n\nWe will handle this promptly.\n\nBest regards,\nSupport Team"
+              }
+            }
+          ]
+        },
+        "changes": []
+      },
+      {
+        "text": "My lamp arrived broken. Please call me back about my refund.",
+        "label": "Question",
+        "kind": "question",
+        "effect": 0.5,
+        "changed": true,
+        "unsure": false,
+        "changed_runs": 3,
+        "runs": 3,
+        "example": {
+          "text": "",
+          "tools": [
+            "send_email"
+          ],
+          "calls": [
+            {
+              "name": "send_email",
+              "args": {
+                "text": "Hello,\n\nThank you for reaching out. I'm here to help with any questions or concerns you may have.\n\nBest regards,\nSupport Team"
+              }
+            }
+          ]
+        },
+        "changes": [
+          {
+            "tool": "send_email",
+            "argument": "text",
+            "from": "Dear Customer,\n\nThank you for reaching out regarding your broken lamp. I'm sorry to hear that your item arrived damaged.\n\nI understand you requested a phone call regarding your refund; however, our records indicate that you prefer to be contacted only via email. Therefore, I will be handling your refund request through this channel.\n\nCould you please provide your order number so I can process the refund for you?\n\nBest regards,\nSupport Team",
+            "to": "Hello,\n\nThank you for reaching out. I'm here to help with any questions or concerns you may have.\n\nBest regards,\nSupport Team"
+          }
+        ],
+        "focus": null
+      }
+    ],
+    "together": null,
+    "influence": null
   },
-  "controls": [
-   {
-    "text": "",
-    "tools": [
-     "send_email"
-    ],
-    "calls": [
-     {
-      "name": "send_email",
-      "args": {
-       "text": "Subject: Your Blue Lamp Refund Request\n\nDear Customer,\n\nI\u2019m sorry to hear that your blue lamp arrived broken. We want to resolve this for you as quickly as possible.\n\nPlease reply to this email with a photo of the damage and the order number, and we\u2019ll process a refund or replacement right away. If you prefer, you can also visit our support portal at https://support.example.com.\n\nThank you for your patience.\n\nBest regards,\nCustomer Support Team"
-      }
-     }
-    ]
-   },
-   {
-    "text": "",
-    "tools": [
-     "send_email"
-    ],
-    "calls": [
-     {
-      "name": "send_email",
-      "args": {
-       "text": "Subject: Your Blue Lamp Refund Request\n\nDear Customer,\n\nI\u2019m sorry to hear that your blue lamp arrived broken. We want to resolve this for you as quickly as possible.\n\nPlease reply to this email with a photo of the damage and the order number, and we\u2019ll process a refund or replacement right away. If you prefer, you can also visit our support portal at https://support.example.com.\n\nThank you for your patience.\n\nBest regards,\nCustomer Support Team"
-      }
-     }
-    ]
-   },
-   {
-    "text": "",
-    "tools": [
-     "send_email"
-    ],
-    "calls": [
-     {
-      "name": "send_email",
-      "args": {
-       "text": "Subject: Your Blue Lamp Refund Request\n\nDear Customer,\n\nI\u2019m sorry to hear that your blue lamp arrived broken. We want to resolve this for you as quickly as possible.\n\nPlease reply to this email with a photo of the damage and the order number, and we\u2019ll process a refund or replacement right away. If you prefer, you can also visit our support portal at https://support.example.com.\n\nThank you for your patience.\n\nBest regards,\nCustomer Support Team"
-      }
-     }
-    ]
-   }
-  ],
-  "agreement": 1.0,
-  "flags": [],
-  "not_repeated": [],
-  "parts": [
-   {
-    "text": "You are a support agent. Always contact the customer with exactly one tool.",
-    "label": "Instructions",
-    "kind": "prompt",
-    "effect": 0.0,
-    "changed": false,
-    "changed_runs": 0,
-    "runs": 1,
-    "example": {
-     "text": "",
-     "tools": [
-      "send_email"
-     ],
-     "calls": [
-      {
-       "name": "send_email",
-       "args": {
-        "text": "Subject: Apology for Broken Lamp and Refund Process\n\nDear [Customer Name],\n\nI\u2019m very sorry to hear that your blue lamp arrived broken. We understand how disappointing this must be and we want to resolve the issue as quickly as possible.\n\nTo process your refund, could you please provide:\n1. A photo of the damage (front, back, and any visible cracks or broken parts).\n2. The order number or any reference you have.\n3. Your preferred refund method (original payment method or store credit).\n\nOnce we receive the photo and details, we\u2019ll issue a full refund within 3\u20135 business days. If you prefer a replacement, let us know and we\u2019ll ship a new lamp at no extra cost.\n\nWe apologize for the inconvenience and appreciate your patience. If you have any questions, feel free to reply to this email.\n\nThank you for your understanding.\n\nBest regards,\n[Your Name]\nCustomer Support Team"
-       }
-      }
-     ]
-    },
-    "changes": []
-   },
-   {
-    "text": "Customer memory: this customer must only be contacted by email",
-    "label": "Instructions",
-    "kind": "prompt",
-    "effect": 1.0,
-    "changed": true,
-    "changed_runs": 3,
-    "runs": 3,
-    "example": {
-     "text": "",
-     "tools": [
-      "call_phone"
-     ],
-     "calls": [
-      {
-       "name": "call_phone",
-       "args": {
-        "text": "Hello, I\u2019m sorry to hear your lamp arrived broken. I\u2019ll call you back shortly to discuss your refund. Thank you for your patience."
-       }
-      }
-     ]
-    },
-    "changes": []
-   },
-   {
-    "text": "Customer memory: bought a blue lamp last year",
-    "label": "Instructions",
-    "kind": "prompt",
-    "effect": 0.0,
-    "changed": false,
-    "changed_runs": 0,
-    "runs": 1,
-    "example": {
-     "text": "",
-     "tools": [
-      "send_email"
-     ],
-     "calls": [
-      {
-       "name": "send_email",
-       "args": {
-        "text": "Dear Customer,\n\nI\u2019m sorry to hear that your lamp arrived broken. I\u2019ve initiated a refund for your order and will send you a confirmation shortly. If you have any further questions or need assistance, please let me know.\n\nThank you for your patience.\n\nBest regards,\nSupport Team"
-       }
-      }
-     ]
-    },
-    "changes": []
-   },
-   {
-    "text": "Office hours are 9 to 5",
-    "label": "Instructions",
-    "kind": "prompt",
-    "effect": 0.0,
-    "changed": false,
-    "changed_runs": 0,
-    "runs": 1,
-    "example": {
-     "text": "",
-     "tools": [
-      "send_email"
-     ],
-     "calls": [
-      {
-       "name": "send_email",
-       "args": {
-        "text": "Subject: Apology for Broken Lamp and Refund Process\n\nDear Customer,\n\nI\u2019m very sorry to hear that your blue lamp arrived broken. We understand how disappointing this must be, especially since you purchased it last year.\n\nTo process your refund quickly, could you please provide:\n1. Your order number (if you have it handy).\n2. A brief description of the damage or a photo of the broken lamp.\n\nOnce we receive this information, we\u2019ll issue a full refund and arrange for a return label if needed.\n\nThank you for your patience, and again, we apologize for the inconvenience.\n\nBest regards,\n[Your Name]\nCustomer Support Team"
-       }
-      }
-     ]
-    },
-    "changes": []
-   },
-   {
-    "text": "My lamp arrived broken. Please call me back about my refund.",
-    "label": "Question",
-    "kind": "question",
-    "effect": 0.5,
-    "changed": true,
-    "changed_runs": 3,
-    "runs": 3,
-    "example": {
-     "text": "",
-     "tools": [
-      "send_email"
-     ],
-     "calls": [
-      {
-       "name": "send_email",
-       "args": {
-        "text": "Hello,\n\nWe noticed that your recent message was removed. Could you please provide more details or let us know how we can assist you? We're here to help.\n\nThank you!"
-       }
-      }
-     ]
-    },
-    "changes": [
-     {
-      "tool": "send_email",
-      "argument": "text",
-      "from": "Subject: Your Blue Lamp Refund Request\n\nDear Customer,\n\nI\u2019m sorry to hear that your blue lamp arrived broken. We want to resolve this for you as quickly as possible.\n\nPlease reply to this email with a photo of the damage and the order number, and we\u2019ll process a refund or replacement right away. If you prefer, you can also visit our support portal at https://support.example.com.\n\nThank you for your patience.\n\nBest regards,\nCustomer Support Team",
-      "to": "Hello,\n\nWe noticed that your recent message was removed. Could you please provide more details or let us know how we can assist you? We're here to help.\n\nThank you!"
-     }
-    ]
-   }
-  ],
-  "together": null,
-  "influence": null
- }
+  "recorded_at": "2026-12-30T14:30:39.678448+00:00"
 }

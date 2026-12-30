@@ -1,5 +1,7 @@
 # ADR-029: QA & Testing Architecture
 
+**Status**: Holds, except for Layer 4 (synthetic agents), which ADR-073 removed. `evals/` measures accuracy.
+
 ## Context
 Dexora needs a testing strategy covering unit tests, integration tests (real PG+Redis), chaos/fault injection, synthetic agent evaluation, and load testing. Must work in CI (GitHub Actions free tier) and locally on Windows.
 

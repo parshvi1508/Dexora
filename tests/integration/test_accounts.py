@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -263,8 +264,28 @@ async def test_a_new_server_has_a_demo_before_its_first_recording(browser, serve
     made = (await visitor.post("/api/v1/demo")).json()
     found = (await visitor.get(f"/api/v1/spans/{made['span_id']}/attribution")).json()
     causes = [p["text"] for p in found["attribution"]["input_segments"] if p["changed"]]
-    assert any("only be contacted by email" in text for text in causes)
+    # The stale memory and the question. Anything else blamed would confuse a first visitor.
+    assert ["only be contacted by email" in text for text in causes] == [True, False]
+    assert causes[1] == demo.REQUEST
     assert (made["recorded"], server.calls) == (True, 0)
+    run = (await visitor.get(f"/api/v1/traces/{made['trace_id']}")).json()
+    assert run["total_tokens"] > 0
+    took = {
+        s["span_type"]: datetime.fromisoformat(s["ended_at"])
+        - datetime.fromisoformat(s["started_at"])
+        for s in run["spans"]
+    }
+    assert timedelta(0) == took["tool_call"] < took["llm_call"] < timedelta(seconds=30)
+
+
+async def test_a_recording_with_older_rules_is_not_shown(app, browser, server) -> None:
+    db = app.state.db
+    assert await demo.record(db)
+    await db.execute("UPDATE demo_recording SET explanation = explanation - 'controls_changed'")
+    visitor = browser()
+    made = (await visitor.post("/api/v1/demo")).json()
+    found = (await visitor.get(f"/api/v1/spans/{made['span_id']}/attribution")).json()
+    assert "controls_changed" in found["attribution"]["details"]  # the one that ships with Dexora
 
 
 async def test_the_demo_knows_when_the_provider_refuses(app, server, monkeypatch) -> None:

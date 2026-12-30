@@ -4,7 +4,7 @@ Two things are measured: whether **Why?** names the real cause, and whether **Ch
 
 ## Why?
 
-**Gate passed** on 30 December 2026, before **Why?** compared arguments and combinations. It has not been repeated since: all 30 cases, `gpt-oss:20b` run with Ollama on a Kaggle GPU (two T4), 7 minutes.
+**No result for the current engine yet.** Its rules for blaming a part changed with SPEC 27. The gate passed on 30 December 2026 with the engine before that, and before **Why?** compared arguments and combinations: all 30 cases, `gpt-oss:20b` run with Ollama on a Kaggle GPU (two T4), 7 minutes.
 
 | Cases | Why? | Plain text overlap |
 |---|---|---|
@@ -19,7 +19,7 @@ Two things are measured: whether **Why?** names the real cause, and whether **Ch
 
 The free Groq plan allowed 100 requests a day per model, too few for a full run in one day.
 
-`causes.py` holds 30 made-up calls. Each has one planted line that should decide the outcome: a customer memory, a rule, or the one document with the answer. The other lines are fillers. A call where the model ignores the planted line is left out. A decision that does not repeat counts as a miss. If the planted part shares first place with others, it gets that share of a point.
+`causes.py` holds 30 made-up calls. Each has one planted line that should decide the outcome: a customer memory, a rule, or the one document with the answer. The other lines are fillers. A call where the model ignores the planted line is left out. A decision that does not repeat, or the answer "not sure", counts as a miss. If the planted part shares first place with others, it gets that share of a point.
 
 **Gate:** the planted part comes first in more than 70% of calls, and more often than with plain text overlap.
 
@@ -27,13 +27,13 @@ The free Groq plan allowed 100 requests a day per model, too few for a full run 
 python -m evals.causes --model qwen/qwen3.8-27b --effort none --out causes.json
 ```
 
-It sends the made-up calls to `XAI_LLM_API_URL`, about 20 to 30 per case. Run it again to continue after a stop. The cases are simple and were written by the authors of Dexora, so a good result shows that the method works, not how it does on real agents.
+It sends the made-up calls to `XAI_LLM_API_URL`, about 20 to 30 per case with a steady model. Run it again to continue after a stop. The cases are simple and were written by the authors of Dexora, so a good result shows that the method works, not how it does on real agents.
 
 ## Why? on a public dataset
 
 **No result for the current engine yet.** Do not quote the run below for it.
 
-Previous engine (commit `819bdeb`, before **Why?** compared combinations), 30 December 2026, `gpt-oss:20b` with Ollama on Kaggle. 99 of 100 questions ran, 33 answers did not match the expected one, 66 were scored:
+Older engine (commit `819bdeb`, before **Why?** compared combinations and before SPEC 27), 30 December 2026, `gpt-oss:20b` with Ollama on Kaggle. 99 of 100 questions ran, 33 answers did not match the expected one, 66 were scored:
 
 | A marked paragraph comes first | Why? | Plain text overlap | Chance |
 |---|---|---|---|
@@ -46,7 +46,7 @@ Previous engine (commit `819bdeb`, before **Why?** compared combinations), 30 De
 
 `hotpot.py` uses [HotpotQA](https://hotpotqa.github.io) (distractor setting, validation split). Each question comes with 10 Wikipedia paragraphs, and annotators marked the 2 that hold the answer. The model answers from the paragraphs, and the paragraph **Why?** puts first should be a marked one. If several share first place, the score is the share of marked ones among them. When paragraphs decide only together, they share first place (`only_together` counts these cases).
 
-- **`why_top_is_marked`**: over all answers that were right. A decision that does not repeat, or for which no paragraph is blamed, counts as a miss.
+- **`why_top_is_marked`**: over all answers that were right. A decision that does not repeat, the answer "not sure", or no blamed paragraph counts as a miss.
 - **`text_overlap_top_is_marked`**: the same for the paragraph that shares most words with the answer.
 - **`chance`**: 0.2, a paragraph picked at random.
 

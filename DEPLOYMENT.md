@@ -1,6 +1,6 @@
 # Deployment
 
-**Tested on Render with Neon** on 30 December 2026 (release 0.2.0): keys, traces, live updates, checks with a Groq judge and deletion. GitHub sign-in, the demo and the Langfuse import are newer and have only been tested on a local server. Other hosts are untested. The first request after a sleep can get a 502 from Render; try again after a minute.
+**Tested on Render with Neon** on 30 December 2026: keys, traces, live updates, checks with a Groq judge, deletion, the demo and **Why?**. A complete GitHub sign-in and the Langfuse import have only been tested on a local server with made-up answers. Other hosts are untested. The first request after a sleep can get a 502 from Render; try again after a minute.
 
 ## What it needs
 
@@ -61,14 +61,13 @@ Set the variables from [.env.production.example](.env.production.example) in the
 | Host | Config in this repository | Notes |
 |---|---|---|
 | Render | `render.yaml` | See above |
-| Railway | `railway.json` | Add Postgres yourself, then set `DATABASE_URL` |
 | Hugging Face Spaces | none | Not free: creating a Docker Space [needs a paid plan](https://huggingface.co/docs/hub/spaces-overview). Its documentation also says outgoing connections work only on ports 80, 443 and 8080, and Postgres uses 5432 |
 
 Free plans change often, and some pause the service or delete the database after a while. Read the host's current terms before you store anything you need.
 
 The image starts with its own command. Do not override it with a plain `uvicorn` command, because that skips the migrations.
 
-Render deploys `master` by itself once the checks on GitHub pass. For a copy on Railway, add the secret `RAILWAY_DEPLOY_HOOK`, then run the GitHub Actions workflow by hand on `master` with **deploy** ticked.
+Render deploys `master` by itself once the checks on GitHub pass.
 
 ## Check it
 

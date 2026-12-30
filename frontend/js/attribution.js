@@ -19,6 +19,7 @@ const NOTES = {
   temperature_not_recorded: 'The temperature of this call was not recorded. Dexora asked for 0, so your agent may decide less steadily than shown here.',
   some_arguments_vary: 'Some tool arguments differ even between unchanged runs, such as the wording of a message. Those were not compared.',
   cause_is_an_earlier_step: 'The cause came from an earlier step of the run. Open that step to see why it said so.',
+  model_is_unsteady: 'This model does not always decide alike on the same prompt. Dexora repeated the calls more often, and blames a part only when chance is an unlikely reason.',
   some_runs_failed: 'The model did not answer some runs. Parts without a result say so.',
 };
 
@@ -157,7 +158,7 @@ function costView(cost, compute) {
     ? `at most about $${cost.usd_max < 0.01 ? cost.usd_max.toFixed(4) : cost.usd_max.toFixed(2)}, plus any hidden reasoning tokens`
     : 'price unknown for this model';
   return [...said,
-    h('p', {}, `The prompt has ${num(cost.parts)} parts. Dexora repeats the call without each one to see which part caused this.`),
+    h('p', {}, `The prompt has ${num(cost.parts)} parts. Dexora repeats the call without each one to see which part caused this. A model that always decides alike needs few calls, and one that does not needs many.`),
     h('dl', { class: 'cost' },
       h('dt', {}, 'Model calls'), h('dd', {}, `${num(cost.calls_min)} to ${num(cost.calls_max)}`),
       h('dt', {}, 'Tokens'), h('dd', {}, `up to about ${num(cost.tokens_max).toLocaleString()}`),
@@ -190,7 +191,8 @@ function render(spanId, attr, compute, active) {
   // The question nearly always matters, so it says the least and comes last.
   const asked = (p) => p.kind === 'question';
   const causes = parts.filter((p) => p.changed).sort((a, b) => asked(a) - asked(b) || num(b.effect) - num(a.effect));
-  const rest = parts.filter((p) => !p.changed);
+  const unsure = parts.filter((p) => p.unsure && !p.changed);
+  const rest = parts.filter((p) => !p.changed && !p.unsure);
   const together = details.together?.changed ? details.together : null;
   const members = list(together?.parts).map((n) => parts[n]).filter(Boolean);
   const single = causes.filter((p) => !asked(p));
@@ -198,7 +200,7 @@ function render(spanId, attr, compute, active) {
   const decided = h('section', { class: 'attr-panel why-decision' },
     h('h2', {}, 'Decision'),
     h('p', { class: 'why-decision-text wrap' }, decisionText(details.decision)),
-    h('p', { class: 'why-meta' }, `Model: ${str(details.model)}. Repeated unchanged ${list(details.controls).length} times.`),
+    h('p', { class: 'why-meta' }, `Model: ${str(details.model)}. ${repeated(details)}`),
     saved && h('p', { class: 'why-meta' }, 'A real run of the demo agent, recorded ', timeEl(attr.computed_at), '.'),
     again || h('button', { class: 'btn btn-secondary', type: 'button', onClick: (e) => openDemo(e.currentTarget, true) }, 'Run it live now'));
 
@@ -206,7 +208,7 @@ function render(spanId, attr, compute, active) {
     return h('div', { class: 'why' }, decided, lastError,
       h('div', { class: 'notice notice-warning', role: 'status' },
         h('h2', {}, 'The decision does not repeat'),
-        h('p', {}, 'The same prompt now gives a different result, so no part of it can be blamed. The model may be random here, or it may have been updated.')),
+        h('p', {}, 'The same prompt gives another result now, or too often, so no part of it can be blamed. The model may be random here, or it may have been updated.')),
       h('section', { class: 'attr-panel' }, h('h2', {}, 'Unchanged runs'),
         list(details.controls).map((c) => h('p', { class: 'wrap why-run' }, decisionText(c)))));
   }
@@ -227,11 +229,27 @@ function render(spanId, attr, compute, active) {
         outcome(together)),
       causes.map((p) => partCard(spanId, p, active)),
       blamed.length > 0 && testForm(spanId, blamed, single[0] || together, active),
-      !single.length && !together && h('p', { class: 'notice' },
+      details.status === 'not_sure' && h('div', { class: 'notice notice-warning', role: 'status' },
+        h('h3', {}, 'Not sure'),
+        h('p', {}, unsure.length
+          ? 'The decision changed more often without the parts below, but this model also changes it by itself. That is too little to blame one of them.'
+          : 'This model changes the decision by itself, and no part made a clear difference.'),
+        h('p', {}, 'Run it again, or give your agent a lower temperature and record a new run.')),
+      details.status !== 'not_sure' && !single.length && !together && h('p', { class: 'notice' },
         causes.length ? 'Only the question itself decided this. No instruction, memory or document changed it.' : 'No part of this prompt changed the decision, alone or together. The cause may be the tool descriptions, which are not tested, or the model itself.')),
+    unsure.length > 0 && h('section', {},
+      h('h2', { class: 'why-heading' }, 'May matter, not proven'),
+      unsure.map((p) => partCard(spanId, p, active))),
     rest.length > 0 && h('details', { class: 'why-rest' },
       h('summary', {}, `${rest.length} ${rest.length === 1 ? 'part' : 'parts'} that did not change it`),
       rest.map((p) => partCard(spanId, p, active))));
+}
+
+/** How often the unchanged call ran, and how often it decided something else. */
+function repeated(details) {
+  const runs = list(details.controls).length;
+  const other = num(details.controls_changed);
+  return `Repeated unchanged ${runs} times${other ? `, and ${other} of them decided differently` : ''}.`;
 }
 
 function outcome(result) {
@@ -246,9 +264,10 @@ function partCard(spanId, part, active) {
   const box = h('div', { 'aria-live': 'polite' });
   return h('article', { class: `why-part${part.changed ? ' why-part-cause' : ''}` },
     h('p', { class: 'why-part-label' }, part.label,
-      tested && part.changed && h('span', { class: 'badge badge-warning' }, `changed ${num(part.changed_runs)} of ${num(part.runs)} runs`)),
+      tested && (part.changed || part.unsure) && h('span', { class: 'badge badge-warning' }, `changed ${num(part.changed_runs)} of ${num(part.runs)} runs`)),
     h('blockquote', { class: 'wrap' }, part.text),
-    part.changed ? outcome(part) : !tested && h('p', { class: 'why-meta' }, 'Not tested.'),
+    list(part.focus).length > 0 && h('p', { class: 'why-outcome wrap' }, h('strong', {}, 'It comes down to: '), list(part.focus).join(' … ')),
+    part.changed || part.unsure ? outcome(part) : !tested && h('p', { class: 'why-meta' }, 'Not tested.'),
     h('button', { class: 'btn btn-ghost', type: 'button', onClick: (e) => whatIf(spanId, part, box, e.currentTarget, active) }, 'Try without it, 3 runs'),
     box);
 }

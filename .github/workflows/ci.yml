@@ -8,11 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       run_stress:
-        description: "Run stress tests (load, fault injection, synthetic eval)"
-        type: boolean
-        default: false
-      deploy:
-        description: "Trigger a Railway deploy (only for a copy hosted there; the live site is on Render)"
+        description: "Run stress tests (load, fault injection)"
         type: boolean
         default: false
 
@@ -180,23 +176,6 @@ jobs:
         if: always()
         run: docker logs dexora
 
-  # Only for a copy on Railway. The live site is on Render, which deploys master itself when the
-  # checks above pass (render.yaml).
-  deploy:
-    if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/master'
-    needs: [lint, typecheck, unit-tests, integration-tests, docker-build]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Trigger Railway deploy
-        env:
-          DEPLOY_HOOK: ${{ secrets.RAILWAY_DEPLOY_HOOK }}
-        run: |
-          if [ -z "$DEPLOY_HOOK" ]; then
-            echo "::error::RAILWAY_DEPLOY_HOOK is not set"
-            exit 1
-          fi
-          curl -fsS -X POST "$DEPLOY_HOOK"
-
   stress:
     if: github.event_name == 'workflow_dispatch' && inputs.run_stress
     runs-on: ubuntu-latest
@@ -228,17 +207,12 @@ jobs:
           python -m locust -f tests/load/locustfile.py \
             --headless --users=50 --spawn-rate=10 --run-time=2m \
             --host=http://localhost:8000 --only-summary
-      - name: Synthetic agent evaluation
-        run: python tests/synthetic/harness.py --agents all --runs 20
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: stress-results
-          path: |
-            tests/synthetic/results.json
-            tests/synthetic/report.md
-            tests/load/results/
+          path: tests/load/results/
       - name: Stop services
         if: always()
         run: docker compose -f docker-compose.test.yml down

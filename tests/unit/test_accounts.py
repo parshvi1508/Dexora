@@ -64,7 +64,8 @@ def test_estimate_covers_every_call_that_explain_can_make() -> None:
     assert (tested, cost["calls_min"], cost["calls_max"]) == (
         5,
         RUNS + 5,
-        RUNS + 15 + RUNS + RUNS + 9 + RUNS,
+        # An unsteady model: unchanged, every part, three suspects, documents and all context.
+        10 + 15 + 30 + 13 + 13,
     )
     assert 0 < cost["usd_max"] < 0.01
     assert estimate(call, "https://api.openai.com/v1/chat/completions")["usd_max"] is None

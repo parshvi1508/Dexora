@@ -118,9 +118,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     await ws_manager.shutdown()
     await task_runner.shutdown()
-    from dexora.server.engines.xai import _llm as xai_llm
-
-    await xai_llm.close()
     from dexora.server.engines.why import _llm as why_llm
 
     await why_llm.close()

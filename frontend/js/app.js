@@ -197,6 +197,13 @@ async function boot(message) {
     ways = await api.loadSession();
   } catch (err) {
     message = message || err.message;
+    // Without this answer the page cannot offer the demo or GitHub, so it asks again by itself.
+    if (err.status === 0 || err.status === 429 || err.status >= 500) {
+      const seconds = Math.min(60, num(err.detail?.retry_after, 10));
+      setTimeout(() => {
+        if (!api.isSignedIn() && !byId('key-entry').contains(document.activeElement)) boot();
+      }, seconds * 1000);
+    }
   }
   show(byId('demo-entry'), Boolean(ways.demo));
   show(byId('btn-demo-run'), Boolean(ways.demo));

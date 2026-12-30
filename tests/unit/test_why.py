@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import uuid
 from unittest.mock import AsyncMock
 
@@ -227,6 +228,69 @@ class TestCombinations:
         assert (await why.explain(tool_call()))["together"] is None
 
 
+class Noisy:
+    """Sends an email because of the memory, but does something else in a share of all calls."""
+
+    configured = True
+
+    def __init__(self, noise: float, seed: int) -> None:
+        self.noise, self.random, self.count = noise, random.Random(seed), 0
+
+    async def chat(self, model, messages, tools, params) -> dict:
+        self.count += 1
+        email = MEMORY in "\n".join(str(m["content"]) for m in messages)
+        if self.random.random() < self.noise:
+            email = not email
+        return use("send_email" if email else "call_phone")
+
+
+class TestUnsteadyModels:
+    MESSAGES = [
+        {
+            "role": "system",
+            "content": "\n".join([MEMORY, *(f"Fact number {n}" for n in range(10))]),
+        },
+        {"role": "user", "content": "Call me."},
+    ]
+
+    async def explained(self, noise: float, seed: int) -> tuple[dict, set[str]]:
+        model = Noisy(noise, seed)
+        call = tool_call(messages=self.MESSAGES, client=model)
+        result = await why.explain(call)
+        assert model.count <= why.estimate(call, "")["calls_max"]
+        blamed = [p["text"] for p in result["parts"] if p["changed"]]
+        blamed += [result["parts"][n]["text"] for n in (result["together"] or {}).get("parts", [])]
+        return result, set(blamed)
+
+    @pytest.mark.parametrize(("noise", "found"), [(0.05, 0.85), (0.1, 0.75), (0.2, 0.4)])
+    async def test_innocent_parts_are_almost_never_blamed(self, noise, found) -> None:
+        seeds = 200
+        results = [await self.explained(noise, seed) for seed in range(seeds)]
+        innocent = sum(bool(blamed - {MEMORY}) for _, blamed in results)
+        assert innocent <= 0.03 * seeds  # the rule before SPEC 27: 6%, 19% and 50%
+        assert sum(MEMORY in blamed for _, blamed in results) >= found * seeds
+        for result, blamed in results:
+            assert result["status"] in ("ok", "not_sure", "not_reproduced")
+            if result["status"] == "not_sure":
+                assert not blamed and "model_is_unsteady" in result["flags"]
+
+    async def test_a_coin_toss_blames_nothing(self) -> None:
+        results = [await self.explained(0.5, seed) for seed in range(100)]
+        assert sum(bool(blamed) for _, blamed in results) <= 3
+
+    async def test_a_steady_model_costs_no_more_than_it_has_to(self) -> None:
+        call = tool_call(messages=self.MESSAGES, client=(model := Noisy(0, 0)))
+        result = await why.explain(call)
+        assert (result["status"], result["controls_changed"]) == ("ok", 0)
+        assert model.count == why.RUNS * 2 + 12 + 2
+
+
+def test_chance_is_fishers_exact_test() -> None:
+    assert why.chance_of(3, 3, 0, 6) == pytest.approx(1 / 84)
+    assert why.chance_of(2, 3, 0, 3) == pytest.approx(0.2)
+    assert why.chance_of(0, 3, 2, 10) == 1
+
+
 @pytest.mark.parametrize(
     ("text", "others", "expected"),
     [
@@ -274,6 +338,63 @@ class TestParts:
         messages = [{"role": "user", "content": "How long?\nAnswer in French."}]
         parts = why.split_parts(tool_call(messages=messages, question="How long?"))
         assert [p.kind for p in parts] == ["question", "prompt"]
+
+
+class TestSentences:
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("Be kind. Never call! Why?", ["Be kind.", "Never call!", "Why?"]),
+            ('He said "no." Then he left.', ['He said "no."', "Then he left."]),
+            ("Ask Dr. Smith, e.g. By mail.", ["Ask Dr. Smith, e.g. By mail."]),
+            ("1. Be kind. 2. Be brief.", ["1. Be kind.", "2. Be brief."]),
+            ("Version 3.2 is at a.b.com. use it", ["Version 3.2 is at a.b.com. use it"]),
+            ("お客様はメールのみ。電話は不可。", ["お客様はメールのみ。", "電話は不可。"]),
+        ],
+    )
+    def test_where_a_sentence_ends(self, text, expected) -> None:
+        assert [text[s:e] for s, e in why._sentences(text, 0, len(text))] == expected
+
+    async def test_one_sentence_of_a_paragraph_is_blamed(self, model) -> None:
+        model(lambda t, _: use("send_email" if "prefers email" in t else "call_phone"))
+        text = (
+            "You help customers. The user prefers email. Be brief. Never lie. Please call me back."
+        )
+        call = tool_call(messages=[{"role": "user", "content": text}])
+        result = await why.explain(call)
+        assert [p["text"] for p in result["parts"]] == [
+            "You help customers.",
+            "The user prefers email.",
+            "Be brief.",
+            "Never lie.",
+            "Please call me back.",
+        ]
+        assert [p["text"] for p in result["parts"] if p["changed"]] == ["The user prefers email."]
+
+    async def test_a_long_part_is_narrowed_down(self, model) -> None:
+        fake = model(lambda t, _: use("send_email" if "prefers email" in t else "call_phone"))
+        lines = [f"Rule {n} is about topic {n * 7}." for n in range(80)]
+        lines[37] = "Be polite. The user prefers email. Say thanks."
+        messages = [
+            {"role": "system", "content": "\n".join(lines)},
+            {"role": "user", "content": "Call me."},
+        ]
+        call = tool_call(messages=messages)
+        result = await why.explain(call)
+        (cause,) = [p for p in result["parts"] if p["changed"]]
+        assert len(cause["text"]) > 150
+        assert cause["focus"] == ["The user prefers email."]
+        assert fake.count <= why.estimate(call, "")["calls_max"]
+
+    def test_the_question_is_a_range_of_its_own(self) -> None:
+        text = "Context: it rains. What is the capital of France? Answer in one word."
+        call = tool_call(messages=[{"role": "user", "content": text}])
+        assert [p.text for p in why.split_parts(call) if p.kind == "question"] == [
+            "What is the capital of France?"
+        ]
+        call = tool_call(messages=[{"role": "user", "content": text}], question="it rains.")
+        kinds = [(p.kind, p.text) for p in why.split_parts(call)]
+        assert kinds[:2] == [("prompt", "Context:"), ("question", "it rains.")]
 
 
 class TestReading:
@@ -333,11 +454,19 @@ class TestComputeAttribution:
         model(lambda t, _: use("send_email" if "prefers email" in t else "call_phone"))
         db = AsyncMock()
         db.fetchrow.return_value, db.fetch.return_value = row(), []
+        db.fetchval.side_effect = lambda query, *_: None if "input_segments" in query else 1
         result = await why.what_if(db, uuid.uuid4(), [1])
         assert result["removed"][0]["text"] == MEMORY
         assert result["same_tools"] == 0
         with pytest.raises(NotReplayable, match="only 4 parts"):
             await why.what_if(db, uuid.uuid4(), [9])
+
+    async def test_part_numbers_of_an_older_version_are_refused(self) -> None:
+        db = AsyncMock()
+        db.fetchrow.return_value, db.fetch.return_value = row(), []
+        db.fetchval.return_value = '[{"text": "split in another way"}]'
+        with pytest.raises(NotReplayable, match="older version"):
+            await why.what_if(db, uuid.uuid4(), [1])
 
 
 class TestChat:

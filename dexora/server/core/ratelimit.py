@@ -89,7 +89,8 @@ class RateLimiter:
                 content={
                     "error": {
                         "code": "RATE_LIMITED",
-                        "message": "too many requests",
+                        "message": "Too many requests from this network or key. "
+                        f"Try again in {retry_after} seconds.",
                         "detail": {"retry_after": retry_after},
                     }
                 },

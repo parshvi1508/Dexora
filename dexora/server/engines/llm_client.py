@@ -1,7 +1,5 @@
-"""LLM client abstraction with provider switching and retry.
+"""Chat with any OpenAI-compatible endpoint.
 
-Supports: Groq (free tier), fallback (no API).
-Provider selected via LLM_PROVIDER env var.
 Retry with exponential backoff on timeouts, connection errors, 429 and 5xx.
 Other 4xx responses raise at once: repeating a bad request cannot fix it.
 """
@@ -11,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from abc import ABC, abstractmethod
 
 import httpx
 import orjson
@@ -21,7 +18,6 @@ from dexora.server.core.config import settings
 log = logging.getLogger(__name__)
 
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
-MAX_RETRIES = 3
 BASE_BACKOFF = 1.0
 CHAT_RETRIES = 8
 MAX_WAIT = 60.0  # a longer rate limit is reported instead of waited for
@@ -37,52 +33,35 @@ class ChatError(Exception):
         self.fatal, self.wait = fatal, wait
 
 
-class BaseLLMClient(ABC):
-    @property
-    @abstractmethod
-    def available(self) -> bool: ...
-
-    @abstractmethod
-    async def generate(self, prompt: str) -> str: ...
-
-    async def close(self) -> None:
-        pass
-
-
-class GroqClient(BaseLLMClient):
+class GroqClient:
     """Any OpenAI-compatible endpoint: the server's own, or a provider with someone's key."""
 
-    __slots__ = (
-        "_client", "_url", "_key", "_model", "_max_tokens", "_headers", "_resume_at",
-        "_no_temperature",
-    )  # fmt: skip
+    __slots__ = ("_client", "_url", "_key", "_headers", "_resume_at", "_no_temperature")
 
     def __init__(self, url: str = "", key: str = "") -> None:
         self._url = url or settings.xai_llm_api_url
         self._key = key
         self._no_temperature = False
         self._resume_at = 0.0
-        self._model = settings.xai_llm_model
-        self._max_tokens = settings.xai_llm_max_tokens
         self._headers = {"Content-Type": "application/json"}
         if key or settings.xai_llm_api_key:
             self._headers["Authorization"] = f"Bearer {key or settings.xai_llm_api_key}"
         self._client = httpx.AsyncClient(timeout=settings.xai_timeout_seconds)
 
     @property
-    def available(self) -> bool:
-        return bool(self._key or settings.xai_llm_api_key)
-
-    @property
     def configured(self) -> bool:
         """A local OpenAI-compatible server needs no key; the default host does."""
         host = httpx.URL(self._url).host if self._url else ""
-        return self.available or bool(host) and host != "api.groq.com"
+        has_key = bool(self._key or settings.xai_llm_api_key)
+        return has_key or bool(host) and host != "api.groq.com"
 
     async def chat(
         self, model: str, messages: list[dict], tools: list[dict], params: dict
     ) -> dict:
-        """The message a model answers with. Raises ChatError."""
+        """The message a model answers with. Raises ChatError.
+
+        `usage` holds the tokens as the provider counts them, and `seconds` how long this answer
+        took, without earlier attempts and waiting for a rate limit."""
         payload = {**params, "model": model, "messages": messages}
         if not self._no_temperature:
             payload.setdefault("temperature", 0.0)
@@ -97,6 +76,7 @@ class GroqClient(BaseLLMClient):
             # After a rate limit every call waits, or the others would use up their retries.
             while (pause := self._resume_at - time.monotonic()) > 0:
                 await asyncio.sleep(pause)
+            began = time.monotonic()
             try:
                 resp = await self._client.post(self._url, headers=self._headers, json=payload)
             except httpx.TransportError as exc:
@@ -104,7 +84,10 @@ class GroqClient(BaseLLMClient):
             else:
                 if resp.status_code == 200:
                     try:
-                        return orjson.loads(resp.content)["choices"][0]["message"]
+                        data = orjson.loads(resp.content)
+                        seconds = time.monotonic() - began
+                        message = data["choices"][0]["message"]
+                        return {**message, "usage": data.get("usage"), "seconds": seconds}
                     except (orjson.JSONDecodeError, LookupError, TypeError):
                         raise ChatError("the model endpoint sent an unreadable answer") from None
                 problem = f"HTTP {resp.status_code} from the model endpoint"
@@ -142,31 +125,6 @@ class GroqClient(BaseLLMClient):
                 self._resume_at = max(self._resume_at, time.monotonic() + wait)
         raise ChatError(problem)
 
-    async def generate(self, prompt: str) -> str:
-        payload = {
-            "model": self._model,
-            "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": self._max_tokens,
-            "temperature": 0.0,
-        }
-        last_exc: Exception | None = None
-        for attempt in range(MAX_RETRIES):
-            if attempt:
-                await asyncio.sleep(BASE_BACKOFF * 2 ** (attempt - 1))
-            try:
-                resp = await self._client.post(self._url, headers=self._headers, json=payload)
-            except httpx.TransportError as exc:
-                last_exc = exc
-                log.warning("LLM %s on attempt %d", type(exc).__name__, attempt + 1)
-                continue
-            if resp.status_code in RETRYABLE_STATUS:
-                last_exc = None
-                log.warning("LLM %d on attempt %d", resp.status_code, attempt + 1)
-                continue
-            resp.raise_for_status()
-            return orjson.loads(resp.content)["choices"][0]["message"]["content"]
-        raise last_exc or RuntimeError("LLM retries exhausted")
-
     async def close(self) -> None:
         await self._client.aclose()
 
@@ -177,23 +135,3 @@ def _error(resp: httpx.Response) -> tuple[str, str]:
         return str(error.get("code") or ""), str(error.get("message") or "")[:300]
     except (orjson.JSONDecodeError, LookupError, TypeError, AttributeError):
         return "", "no reason given"
-
-
-class FallbackClient(BaseLLMClient):
-    @property
-    def available(self) -> bool:
-        return False
-
-    async def generate(self, prompt: str) -> str:
-        return ""
-
-
-def create_client() -> BaseLLMClient:
-    provider = settings.llm_provider.lower()
-    if provider == "groq":
-        return GroqClient()
-    if provider == "fallback":
-        return FallbackClient()
-    if settings.xai_llm_api_key:
-        return GroqClient()
-    return FallbackClient()

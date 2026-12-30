@@ -92,7 +92,13 @@ export function durationMs(start, end) {
   return a === null || b === null ? null : Math.max(0, b - a);
 }
 
-export const formatMs = (ms) => (ms === null ? '—' : `${ms.toLocaleString()}ms`);
+export function formatMs(ms) {
+  if (ms === null) return '—';
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 59950) return `${(ms / 1000).toFixed(1)} s`;
+  const seconds = Math.round(ms / 1000);
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
 
 /** Code block with a copy button. */
 export function codeBlock(text) {
