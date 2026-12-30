@@ -29,7 +29,7 @@ COPY assets/ ./assets/
 RUN chown -R dexora:dexora /app
 USER dexora
 
-# HF Spaces routes to 7860; other hosts can override PORT.
+# Hosts such as Render set PORT themselves.
 ENV PORT=7860
 EXPOSE 7860
 

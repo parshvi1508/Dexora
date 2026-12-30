@@ -5,13 +5,10 @@ import { stillHere } from './router.js';
 
 const SCOPES = { ingest: 'App: sends runs, reads nothing', admin: 'Person: reads and manages everything in the team' };
 
-export function resetKeys() {
-  byId('keys-content').replaceChildren();
-}
-
 /** `created` is a key made just now. It is shown once and kept nowhere. */
 export async function loadKeys(created = null) {
   const box = byId('keys-content');
+  if (!box) return;
   const active = stillHere();
   box.replaceChildren(loadingState('Loading keys...'));
   try {

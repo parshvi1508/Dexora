@@ -7,11 +7,14 @@ import logging
 import re
 import secrets
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request, Security
 from fastapi.security import APIKeyHeader
+from starlette.datastructures import Headers
 
+from dexora.server.core.config import settings
 from dexora.server.core.db import DatabasePool
 
 log = logging.getLogger(__name__)
@@ -19,6 +22,9 @@ log = logging.getLogger(__name__)
 DEFAULT_TENANT = "default"
 TENANT_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 BOOTSTRAP_NAME = "bootstrap"
+SESSION_COOKIE = "dexora_session"
+# Workspaces that people made themselves by signing in or by trying the demo (SPEC 26).
+SIGNUP_TENANT = re.compile(r"gh-[0-9]+|guest-[0-9a-f]{24}")
 
 _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
@@ -44,13 +50,23 @@ class AuthContext:
         """Admin keys of the default tenant run the server. Others only see their own data."""
         return self.scope == "admin" and self.tenant_id == DEFAULT_TENANT
 
+    @property
+    def is_guest(self) -> bool:
+        return self.tenant_id.startswith("guest-") and is_signup(self.tenant_id)
+
+
+def is_signup(tenant_id: str) -> bool:
+    """A workspace of a stranger: it has limits and never uses the server's model keys."""
+    return bool(SIGNUP_TENANT.fullmatch(tenant_id))
+
 
 async def authenticate(db: DatabasePool, raw_key: str) -> AuthContext | None:
     """The context of an active key, or None. Shared by HTTP requests and the WebSocket."""
     if not raw_key.startswith("dxr_"):
         return None
     row = await db.fetchrow(
-        "SELECT id, scope, tenant_id FROM api_keys WHERE key_hash=$1 AND revoked_at IS NULL",
+        """SELECT id, scope, tenant_id FROM api_keys WHERE key_hash=$1 AND revoked_at IS NULL
+             AND (expires_at IS NULL OR expires_at > now())""",
         hash_api_key(raw_key),
     )
     if not row:
@@ -63,10 +79,23 @@ async def authenticate(db: DatabasePool, raw_key: str) -> AuthContext | None:
     return AuthContext(row["scope"], row["tenant_id"], row["id"])
 
 
+def same_site(headers: Headers) -> bool:
+    """Whether a request that carries the session cookie was sent by our own page."""
+    origin = headers.get("origin")
+    if origin is None:  # not a browser, or a plain navigation, which only reads
+        return True
+    allowed = [o.strip() for o in settings.cors_origins.split(",")]
+    return urlsplit(origin).netloc == headers.get("host") or origin in allowed
+
+
 async def verify_api_key(
     request: Request,
     api_key: str | None = Security(_api_key_header),
 ) -> AuthContext:
+    if not api_key:
+        api_key = request.cookies.get(SESSION_COOKIE)
+        if api_key and not same_site(request.headers):
+            raise HTTPException(status_code=403, detail="request from another site")
     if not api_key:
         raise HTTPException(status_code=401, detail="missing X-API-Key header")
     ctx = await authenticate(request.app.state.db, api_key)
@@ -111,11 +140,24 @@ async def create_api_key(
     return raw
 
 
+async def create_session(db: DatabasePool, tenant_id: str, hours: int) -> str:
+    """A key for one browser. It has admin scope in its tenant and expires."""
+    raw = generate_api_key()
+    await db.execute(
+        """INSERT INTO api_keys (key_hash, scope, name, tenant_id, is_session, expires_at)
+           VALUES ($1, 'admin', 'browser session', $2, TRUE, now() + $3 * interval '1 hour')""",
+        hash_api_key(raw),
+        tenant_id,
+        hours,
+    )
+    return raw
+
+
 async def list_api_keys(db: DatabasePool, tenant_id: str | None = None) -> list:
-    """Keys without their secret, of one tenant or of all."""
+    """Keys without their secret, of one tenant or of all. Browser sessions are not listed."""
     return await db.fetch(
         """SELECT id, name, scope, tenant_id, created_at, last_used_at, revoked_at
-           FROM api_keys WHERE $1::text IS NULL OR tenant_id=$1
+           FROM api_keys WHERE NOT is_session AND ($1::text IS NULL OR tenant_id=$1)
            ORDER BY revoked_at IS NOT NULL, tenant_id, created_at""",
         tenant_id,
     )
@@ -178,4 +220,11 @@ async def require_operator(ctx: AuthContext = Depends(verify_api_key)) -> AuthCo
     """For data about the whole server, which no tenant may see."""
     if not ctx.is_operator:
         raise HTTPException(status_code=403, detail="only the server operator may do this")
+    return ctx
+
+
+async def require_member(ctx: AuthContext = Depends(require_admin)) -> AuthContext:
+    """For what a guest of the demo may not do."""
+    if ctx.is_guest:
+        raise HTTPException(status_code=403, detail="Sign in with GitHub to do this.")
     return ctx

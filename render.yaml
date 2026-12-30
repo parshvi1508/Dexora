@@ -31,6 +31,15 @@ services:
         value: openai/gpt-oss-120b
       - key: CHECK_CONCURRENCY
         value: "1"
+      # Sign in with GitHub. Leave both empty to use only keys. See DEPLOYMENT.md
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: SECRET_KEY # encrypts the model keys of workspaces
+        generateValue: true
+      - key: DEMO_CALLS_PER_DAY # the free Groq plan allows 100 requests a day per model
+        value: "90"
       # Leave empty to run without Redis. For Upstash, enter both in the dashboard.
       - key: REDIS_URL
         sync: false

@@ -14,6 +14,8 @@ from collections import deque
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 
+from dexora.server.core.auth import SESSION_COOKIE
+
 log = logging.getLogger(__name__)
 
 
@@ -67,7 +69,7 @@ class RateLimiter:
         ingest = path == "/api/v1/traces/ingest"
         limit = self._ingest_rpm if ingest else self._rpm
         client = self._client_key(request)
-        api_key = request.headers.get("x-api-key", "")
+        api_key = request.headers.get("x-api-key") or request.cookies.get(SESSION_COOKIE, "")
         own = f"{client}|{hashlib.sha256(api_key.encode()).hexdigest()[:16]}" if api_key else ""
         key = (own if own in self._known else client) + ("|ingest" if ingest else "")
         now = time.monotonic()

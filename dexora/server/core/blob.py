@@ -3,7 +3,7 @@
 Cloudflare R2 speaks S3. We use httpx + SigV4 to avoid pulling boto3 (~70 MB).
 zstd compression (level 3) ~4x for LLM text at ~1 ms per 8 KB.
 
-See SPECS/18_TIERED_STORAGE.md, ADR-042, ADR-043.
+See SPECS/18_TIERED_STORAGE.md.
 """
 
 from __future__ import annotations

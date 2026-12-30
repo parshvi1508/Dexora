@@ -13,7 +13,7 @@ Pool: min=5 (warm connections ready), max=20 (burst capacity), command_timeout=5
 - **Health**: SELECT 1 health check, asyncpg auto-reconnects on failure
 
 ## Edge Cases
-- Supabase free: 20 connection limit. Pool max=20 uses full quota.
+- Free plans: `render.yaml` sets min=1, max=5, so that idle connections do not keep Neon awake (ADR-070). The timeout is 10s there, because a sleeping database needs time to wake.
 - Burst beyond 20: requests queue until connection available, command_timeout prevents deadlock
 - Connection drop: asyncpg pool detects stale connections, creates new on next acquire
 - Idle connections: PG kills idle connections after pg_timeout, pool reconnects transparently
@@ -21,7 +21,7 @@ Pool: min=5 (warm connections ready), max=20 (burst capacity), command_timeout=5
 | Gain | Cost |
 |------|------|
 | 5 warm connections = no cold start | 5 connections always held |
-| 20 max = handle 100+ concurrent traces | Uses full Supabase quota |
+| 20 max = handle 100+ concurrent traces | Too many for small plans, see above |
 | 5s timeout = no hung connections | Long queries killed |
 
 ## Space-Time Tradeoff

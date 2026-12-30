@@ -173,7 +173,7 @@ function judgeOffNotice() {
 /** How to connect an app. Shown wherever there is nothing yet. */
 export function connectSteps() {
   return h('ol', {},
-    h('li', {}, h('p', {}, 'Create an ingest key on the ', h('a', { href: '#/keys' }, 'Keys'), ' page.')),
+    h('li', {}, h('p', {}, 'Create a key for your app on the ', h('a', { href: '#/connect' }, 'Connect'), ' page. You can also import runs from Langfuse there.')),
     h('li', {}, h('p', {}, 'Install the SDK in your app:'), codeBlock('pip install "dexora[langchain]"')),
     h('li', {}, h('p', {}, 'Add the handler to your LangChain or LangGraph agent:'), codeBlock(agentSnippet())));
 }

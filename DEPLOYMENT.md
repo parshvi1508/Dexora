@@ -1,6 +1,6 @@
 # Deployment
 
-**Tested on Render with Neon** on 30 December 2026: keys, traces, live updates, checks with a Groq judge and deletion. Other hosts are untested. The first request after a sleep can get a 502 from Render; try again after a minute.
+**Tested on Render with Neon** on 30 December 2026 (release 0.2.0): keys, traces, live updates, checks with a Groq judge and deletion. GitHub sign-in, the demo and the Langfuse import are newer and have only been tested on a local server. Other hosts are untested. The first request after a sleep can get a 502 from Render; try again after a minute.
 
 ## What it needs
 
@@ -29,7 +29,15 @@ Render runs the server, which is the API and the web page together. Neon stores 
    python -c "import secrets; print('dxr_' + secrets.token_urlsafe(32))"
    ```
 3. **Service.** In the [Render dashboard](https://dashboard.render.com), choose **New > Blueprint** and pick this repository. Render reads `render.yaml` and asks for `DATABASE_URL`, `DEXORA_ADMIN_KEY`, `XAI_LLM_API_KEY` (for Why?) and `JUDGE_API_KEY` (a [Groq](https://console.groq.com/keys) key). Set `region` in `render.yaml` close to your database first. `XAI_LLM_API_KEY` may stay empty when it is the same provider as the judge. Leave `REDIS_URL` empty. To use an Upstash database anyway, paste its `rediss://` URL there, with the password in it or in `REDIS_PASSWORD`; the only gain is the cache.
-4. **Check.** Open `https://YOUR-SERVICE.onrender.com` and enter the admin key. Then create an ingest key, as shown under [Check it](#check-it).
+4. **Sign-in (optional).** Without it, only people with a key get in.
+   1. On GitHub, open [Settings > Developer settings > OAuth Apps](https://github.com/settings/developers) and make an app. Homepage: `https://YOUR-SERVICE.onrender.com`. Callback URL: `https://YOUR-SERVICE.onrender.com/api/v1/auth/github/callback`.
+   2. In Render, open the service, then **Environment**, and set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`.
+   3. Anyone with a GitHub account can now make a workspace. Each one uses its own model key, never yours.
+
+   The demo button spends your `XAI_LLM_API_KEY`, at most `DEMO_CALLS_PER_DAY` calls a day. Set it to `0` to hide the button.
+
+   If your service existed before these settings, Render does not ask for the new values. Add the two GitHub values and check that `SECRET_KEY` and `DEMO_CALLS_PER_DAY` are there.
+5. **Check.** Open `https://YOUR-SERVICE.onrender.com` and enter the admin key. Then create an ingest key, as shown under [Check it](#check-it).
 
 While the service sleeps, checks that are still waiting do not run. They continue when it wakes. A long-running app keeps retrying its traces, but a short script can exit before the service is awake and lose them: open the site once before you run such a script.
 
@@ -60,7 +68,7 @@ Free plans change often, and some pause the service or delete the database after
 
 The image starts with its own command. Do not override it with a plain `uvicorn` command, because that skips the migrations.
 
-The GitHub Actions workflow never deploys on a push. To deploy to Railway from it, add the secret `RAILWAY_DEPLOY_HOOK`, then run the workflow by hand on `master` with **deploy** ticked.
+Render deploys `master` by itself once the checks on GitHub pass. For a copy on Railway, add the secret `RAILWAY_DEPLOY_HOOK`, then run the GitHub Actions workflow by hand on `master` with **deploy** ticked.
 
 ## Check it
 

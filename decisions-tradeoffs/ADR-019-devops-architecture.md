@@ -1,5 +1,7 @@
 # ADR-019: DevOps Architecture Decisions
 
+> **Partly replaced by ADR-070 (30 December 2026)**: the database is Neon, not Supabase, so points 2 and 7 no longer hold. Point 5: no keep-alive ping is set up, so the first visit after a quiet time is slow. The rest stands.
+
 ## Status
 Accepted
 

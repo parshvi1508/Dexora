@@ -1,5 +1,7 @@
 # ADR-002: Redis Pub/Sub over Celery
 
+> **Update (30 December 2026)**: Redis is optional. Without `REDIS_URL`, events are sent inside the one process. Trace jobs use Redis Streams (ADR-063). The host is Upstash (ADR-070).
+
 ## Context
 Need real-time trace event broadcasting to dashboard WebSocket clients. Celery adds broker complexity + worker processes.
 

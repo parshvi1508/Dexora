@@ -1,6 +1,6 @@
 # 19 — Deploy on Hugging Face Spaces (Docker SDK)
 
-> **Superseded on 2026-12-29.** Hugging Face now requires a paid plan to create Docker Spaces, and its documentation limits outgoing connections to ports 80, 443 and 8080, which excludes Postgres. The free setup is Render and Neon: see `DEPLOYMENT.md`.
+> **Superseded on 2026-12-29.** Hugging Face now requires a paid plan to create Docker Spaces, and its documentation limits outgoing connections to ports 80, 443 and 8080, which excludes Postgres. The free setup is Render and Neon: see `DEPLOYMENT.md` and ADR-070.
 
 ## Role
 DevOps picking a free host that does NOT sleep aggressively (no Render, no Railway), is actually usable for a demo, and can be swapped later without rewrite.

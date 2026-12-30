@@ -1,4 +1,4 @@
-// Empty/unset DEXORA_API_BASE means same origin (HF Space serves API + UI together).
+// Empty/unset DEXORA_API_BASE means same origin: the server serves both the API and this page.
 const API_BASE = window.DEXORA_API_BASE || `${window.location.origin}/api/v1`;
 export const API_ORIGIN = API_BASE.replace(/\/api\/v1\/?$/, '');
 
@@ -12,6 +12,24 @@ function storage(action) {
 storage(() => localStorage.removeItem(KEY_NAME)); // older versions kept the key here
 let apiKey = storage(() => sessionStorage.getItem(KEY_NAME)) || '';
 let authHandler = () => {};
+
+// Who is signed in: with GitHub or as a guest (an HttpOnly cookie this code cannot read), or with a key.
+let workspace = null;
+let providers = [];
+export const getWorkspace = () => workspace;
+export const getProviders = () => providers;
+export const isSignedIn = () => Boolean(workspace);
+
+export async function loadSession() {
+  const data = await request('/auth/session');
+  workspace = data.workspace || null;
+  providers = Array.isArray(data.providers) ? data.providers : [];
+  return data;
+}
+
+export function forgetWorkspace() {
+  workspace = null;
+}
 
 export function setApiKey(key) {
   apiKey = key;
@@ -104,6 +122,19 @@ export const getRouting = (traceId) => request(`/traces/${id(traceId)}/routing`)
 export const tryModel = (spanId, model) =>
   request(`/spans/${id(spanId)}/try-model`, { method: 'POST', body: JSON.stringify({ model }) });
 
+export const getCost = (spanId) => request(`/spans/${id(spanId)}/attribution/cost`);
+export const runDemo = () => request('/demo', { method: 'POST' });
+export const logout = () => request('/auth/logout', { method: 'POST' });
+export const deleteWorkspace = () => request('/auth/workspace', { method: 'DELETE' });
+export const saveModelKey = (body) => request('/model-key', { method: 'PUT', body: JSON.stringify(body), mayBeForbidden: true });
+export const removeModelKey = () => request('/model-key', { method: 'DELETE', mayBeForbidden: true });
+export const getImportOptions = () => request('/import/langfuse', { mayBeForbidden: true });
+export const importLangfuse = (body) => request('/import/langfuse', { method: 'POST', body: JSON.stringify(body), mayBeForbidden: true });
+export const listTests = () => request('/tests');
+export const createTest = (body) => request('/tests', { method: 'POST', body: JSON.stringify(body) });
+export const runTest = (testId) => request(`/tests/${id(testId)}/run`, { method: 'POST' });
+export const deleteTest = (testId) => request(`/tests/${id(testId)}`, { method: 'DELETE' });
+
 export const listKeys = () => request('/keys');
 export const createKey = (body) => request('/keys', { method: 'POST', body: JSON.stringify(body), mayBeForbidden: true });
 export const revokeKey = (keyId) => request(`/keys/${id(keyId)}`, { method: 'DELETE' });
@@ -139,9 +170,10 @@ function setWsStatus(live) {
 
 export function connectWs() {
   disconnectWs();
-  if (!apiKey) return;
+  if (!isSignedIn()) return;
 
-  const url = `${API_ORIGIN.replace(/^http/, 'ws')}/api/v1/ws/traces?token=${encodeURIComponent(apiKey)}`;
+  const token = apiKey ? `?token=${encodeURIComponent(apiKey)}` : ''; // otherwise the cookie counts
+  const url = `${API_ORIGIN.replace(/^http/, 'ws')}/api/v1/ws/traces${token}`;
   let socket;
   try { socket = new WebSocket(url); } catch { return; }
   ws = socket;

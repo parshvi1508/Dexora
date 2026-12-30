@@ -31,6 +31,9 @@ async def migrate_and_clean(url: str) -> None:
     await run_migrations(url)
     conn = await asyncpg.connect(url)
     try:
-        await conn.execute("TRUNCATE traces, api_keys, drift_alerts, drift_baselines CASCADE")
+        await conn.execute(
+            "TRUNCATE traces, api_keys, drift_alerts, drift_baselines, users, model_keys,"
+            " daily_usage, decision_tests CASCADE"
+        )
     finally:
         await conn.close()

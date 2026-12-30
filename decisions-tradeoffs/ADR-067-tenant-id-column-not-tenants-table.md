@@ -1,5 +1,7 @@
 # ADR-067: tenant_id Column over Separate Tenants Table
 
+> **Update (30 December 2026)**: people can sign in with GitHub and get a tenant of their own (ADR-069). The `tenant_id` column is still the only isolation.
+
 ## Context
 Dexora had zero tenant/customer concept: `api_keys`, `traces`, `spans` carried no
 owner column, so `list_traces`/`get_trace`/`list_spans` and the `/ws/traces`

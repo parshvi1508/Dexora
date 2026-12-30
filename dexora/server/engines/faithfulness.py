@@ -12,6 +12,7 @@ import math
 import re
 import secrets
 import unicodedata
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -136,8 +137,14 @@ def _origin(url: str) -> tuple[str, str, int | None]:
         return "", "", None
 
 
+# Set while a check of a workspace runs that brings its own key (SPEC 26).
+own_key: ContextVar[str] = ContextVar("own_judge_key", default="")
+
+
 def _api_key() -> str:
     """The judge key, or the XAI key when both URLs point at the same server."""
+    if own_key.get():
+        return own_key.get()
     if settings.judge_api_key:
         return settings.judge_api_key
     judge = _origin(settings.judge_api_url)

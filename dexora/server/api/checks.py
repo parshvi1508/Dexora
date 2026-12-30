@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from dexora.sdk.scrubber import PIIScrubber
+from dexora.server.accounts import judge_key
 from dexora.server.checks import (
     CHECK_TIMEOUT_SECONDS,
     PayloadUnavailable,
@@ -33,6 +34,9 @@ _scrubber = PIIScrubber()
 COLUMNS = """c.trace_id, t.agent_name, c.status, c.verdict, c.faithfulness, c.claims, c.question,
     c.answer, c.error, c.judge_model, c.attempts, c.created_at, c.completed_at"""
 VERDICTS = ("supported", "unsupported", "unverified", "no_claims")
+NO_KEY = (
+    "Checks here run with your own model key. Add one of the judge's provider on the Connect page."
+)
 JUDGE_DISABLED = "the judge is off; set JUDGE_ENABLED=true and configure JUDGE_API_URL"
 
 
@@ -108,7 +112,7 @@ async def list_checks(
         "next_cursor": encode_cursor(page[-1]["created_at"], page[-1]["trace_id"])
         if more
         else None,
-        "judge_enabled": judge_ready(),
+        "judge_enabled": judge_ready() and await judge_key(db, ctx.tenant_id) is not None,
         "counts": counts,
     }
 
@@ -151,6 +155,8 @@ async def queue_check(
 ) -> dict | JSONResponse:
     if not judge_ready():
         return error_response(409, "JUDGE_DISABLED", JUDGE_DISABLED)
+    if await judge_key(request.app.state.db, ctx.tenant_id) is None:
+        return error_response(409, "NO_JUDGE_KEY", NO_KEY)
     # A check that is already running keeps running; its result is what was asked for.
     await request.app.state.db.execute(
         """INSERT INTO hallucination_checks (trace_id, tenant_id)
@@ -183,12 +189,16 @@ class CheckRequest(BaseModel):
 @router.post("/check", response_model=None)
 @soft_endpoint
 async def check_now(
-    payload: CheckRequest, request: Request, _ctx: AuthContext = Depends(require_ingest)
+    payload: CheckRequest, request: Request, ctx: AuthContext = Depends(require_ingest)
 ) -> dict | Response:
-    from dexora.server.engines.faithfulness import JudgeError, check_faithfulness
+    from dexora.server.engines.faithfulness import JudgeError, check_faithfulness, own_key
 
     if not judge_ready():
         return error_response(409, "JUDGE_DISABLED", JUDGE_DISABLED)
+    key = await judge_key(request.app.state.db, ctx.tenant_id)
+    if key is None:
+        return error_response(409, "NO_JUDGE_KEY", NO_KEY)
+    own_key.set(key)  # for this request only: each one has its own context
     try:
         # The judge is an outside service, so it gets what a stored trace would hold.
         safe = await asyncio.to_thread(_scrubber.scrub_dict, payload.model_dump())

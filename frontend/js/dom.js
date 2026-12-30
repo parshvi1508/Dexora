@@ -2,7 +2,7 @@
 // text nodes and attributes set here. Nothing in this app parses strings as HTML.
 
 const BLOCKED_ATTRS = new Set(['srcdoc', 'style', 'src', 'action', 'formaction']);
-const SAFE_HREF = /^(#\/|https:\/\/|\/docs$)/;
+const SAFE_HREF = /^(#\/|https:\/\/|\/docs$|\/api\/v1\/auth\/github$)/;
 
 /** Any JSON value as display text. */
 export function str(value) {

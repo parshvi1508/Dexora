@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import os
+
+# Tests must not spend the quota of the keys in a developer's .env, or send anything out.
+# Set before the settings are read, and an empty variable wins over .env.
+for _name in ("XAI_LLM_API_KEY", "JUDGE_API_KEY", "GROQ_API_KEY", "ALERT_WEBHOOK_URL"):
+    os.environ[_name] = ""
+
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 from uuid import uuid4

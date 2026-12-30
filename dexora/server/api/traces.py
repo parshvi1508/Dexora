@@ -26,6 +26,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 
 from dexora.sdk.scrubber import PIIScrubber
+from dexora.server.accounts import INGEST_FULL, ingest_fits, judge_key
 from dexora.server.api.checks import decode_cursor, encode_cursor
 from dexora.server.checks import (
     DROP_STALE_SQL,
@@ -37,10 +38,13 @@ from dexora.server.checks import (
 )
 from dexora.server.core.auth import (
     DEFAULT_TENANT,
+    SESSION_COOKIE,
     AuthContext,
     authenticate,
+    is_signup,
     require_admin,
     require_ingest,
+    same_site,
 )
 from dexora.server.core.blob import BlobStore, should_offload
 from dexora.server.core.config import settings
@@ -232,10 +236,18 @@ def judge_input_hash(payload: TraceIngest) -> str | None:
 
 
 async def _store_trace(
-    db: DatabasePool, blob: BlobStore, payload: TraceIngest, ctx: AuthContext
+    db: DatabasePool,
+    blob: BlobStore,
+    payload: TraceIngest,
+    ctx: AuthContext,
+    *,
+    is_demo: bool = False,
+    check: bool = True,
 ) -> None:
     """Store trace, spans and check job together, or nothing at all."""
-    owner = ctx.key_id
+    # Nobody may change a demo run: its prompt is repeated with the server's model key.
+    owner = None if is_demo else ctx.key_id
+    check = check and judge_ready() and await judge_key(db, ctx.tenant_id) is not None
     span_ids = [s.id for s in payload.spans]
     input_hash = judge_input_hash(payload)
     # Reject foreign traces before any payload is uploaded to blob storage.
@@ -258,13 +270,14 @@ async def _store_trace(
     async with db.pool.acquire() as conn, conn.transaction():
         saved = await conn.fetchval(
             """INSERT INTO traces (id, agent_name, status, started_at, ended_at,
-               metadata, total_tokens, total_cost_usd, model_used, owner_key_id, tenant_id)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+               metadata, total_tokens, total_cost_usd, model_used, owner_key_id, tenant_id,
+               is_demo)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
                ON CONFLICT (id) DO UPDATE SET
                  status=EXCLUDED.status, ended_at=EXCLUDED.ended_at,
                  metadata=EXCLUDED.metadata, total_tokens=EXCLUDED.total_tokens,
                  total_cost_usd=EXCLUDED.total_cost_usd, model_used=EXCLUDED.model_used
-               WHERE traces.owner_key_id IS NOT DISTINCT FROM EXCLUDED.owner_key_id
+               WHERE traces.owner_key_id = EXCLUDED.owner_key_id AND NOT traces.is_demo
                RETURNING id""",
             payload.id,
             payload.agent_name,
@@ -277,6 +290,7 @@ async def _store_trace(
             payload.model_used,
             owner,
             ctx.tenant_id,
+            is_demo,
         )
         if saved is None:
             raise TraceConflict("trace id belongs to another API key")
@@ -333,7 +347,7 @@ async def _store_trace(
                    WHERE spans.trace_id=EXCLUDED.trace_id""",
                 args,
             )
-        if payload.status == TraceStatus.COMPLETED and judge_ready():
+        if payload.status == TraceStatus.COMPLETED and check:
             await conn.execute(ENQUEUE_SQL, payload.id, input_hash)
         else:
             await conn.execute(DROP_STALE_SQL, payload.id, input_hash)
@@ -345,18 +359,37 @@ async def _store_trace(
 async def ingest_trace(
     payload: TraceIngest, request: Request, ctx: AuthContext = Depends(require_ingest)
 ) -> dict | JSONResponse:
-    db, redis = _deps(request)
+    db, _ = _deps(request)
+    size = int(request.headers.get("content-length") or 0)
+    if ctx.is_guest:
+        return error_response(403, "GUEST", "Sign in with GitHub to record your own agent.")
+    if not await ingest_fits(db, ctx.tenant_id, size):
+        return error_response(429, "WORKSPACE_FULL", INGEST_FULL)
 
     payload.agent_name = unicodedata.normalize("NFC", payload.agent_name)
-    if int(request.headers.get("content-length") or 0) > SCRUB_INLINE_BYTES:
+    if size > SCRUB_INLINE_BYTES:
         await asyncio.to_thread(_scrub, payload)  # large texts would hold up every other request
     else:
         _scrub(payload)
 
     try:
-        await _store_trace(db, _blob(request), payload, ctx)
+        await record_trace(request, payload, ctx)
     except TraceConflict as exc:
         return error_response(409, "TRACE_CONFLICT", str(exc))
+    return {"trace_id": str(payload.id), "spans_ingested": len(payload.spans)}
+
+
+async def record_trace(
+    request: Request,
+    payload: TraceIngest,
+    ctx: AuthContext,
+    *,
+    is_demo: bool = False,
+    check: bool = True,
+) -> None:
+    """Store a scrubbed trace and start what follows from it. Raises TraceConflict."""
+    db, redis = _deps(request)
+    await _store_trace(db, _blob(request), payload, ctx, is_demo=is_demo, check=check)
 
     event = {
         "trace_id": str(payload.id),
@@ -366,7 +399,7 @@ async def ingest_trace(
         "span_count": len(payload.spans),
     }
     await notify(redis, "trace:new", event)
-    if settings.auto_attribution_enabled:
+    if settings.auto_attribution_enabled and not is_signup(ctx.tenant_id):
         await dispatch_trace(db, redis, _blob(request), request.app.state.task_runner, event)
     record_ingest(len(payload.spans))
     if payload.status != TraceStatus.RUNNING:
@@ -378,7 +411,6 @@ async def ingest_trace(
         payload.agent_name,
         len(payload.spans),
     )
-    return {"trace_id": str(payload.id), "spans_ingested": len(payload.spans)}
 
 
 _drift_next: dict[tuple[str, str], float] = {}
@@ -666,6 +698,8 @@ async def notify(redis: RedisClient, channel: str, data: dict) -> None:
 @router.websocket("/ws/traces")
 async def ws_trace_stream(ws: WebSocket) -> None:
     token = ws.query_params.get("token")
+    if not token and same_site(ws.headers):
+        token = ws.cookies.get(SESSION_COOKIE)
     if not token:
         await ws.accept()
         await ws.close(code=4001, reason="missing token query param")

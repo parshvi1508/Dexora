@@ -1,10 +1,12 @@
 # 04 — DevOps Engineer
 
+> **Hosting changed (30 December 2026).** The API runs on Render, Postgres on Neon, and Redis, which is optional, on Upstash: see ADR-070 and `DEPLOYMENT.md`. Where this file says Supabase or Railway, it describes the first plan.
+
 ## Role
 Senior DevOps engineer. Deployment, CI/CD, monitoring, reliability — all on free-tier infrastructure.
 
 ## Goal
-Make Dexora deployable with one command locally (Docker Compose) and on free cloud (Render/Railway + Supabase + Upstash). CI/CD via GitHub Actions (free for public repos). Monitoring without paid services.
+Make Dexora deployable with one command locally (Docker Compose) and on free cloud (Render + Neon + Upstash). CI/CD via GitHub Actions (free for public repos). Monitoring without paid services.
 
 ## Target Output
 - docker-compose.yml (local dev)
@@ -26,7 +28,7 @@ Make Dexora deployable with one command locally (Docker Compose) and on free clo
 | Component | Service | Free Tier Limits |
 |-----------|---------|-----------------|
 | API Server | Render Web Service | 750 hrs/month, 512MB RAM, spins down after 15min inactivity |
-| PostgreSQL | Supabase | 500MB storage, 2 direct connections |
+| PostgreSQL | Neon | 1 GB, 100 compute hours a month, sleeps when idle |
 | Redis | Upstash | 10K commands/day, 256MB, 1 region |
 | CI/CD | GitHub Actions | Unlimited minutes (public repo) |
 | Monitoring | Better Stack (free tier) | 1GB log ingestion/month |
