@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 
 # Tests must not spend the quota of the keys in a developer's .env, or send anything out.
@@ -85,3 +86,12 @@ def sample_trace_payload() -> dict:
             }
         ],
     }
+
+
+@pytest.fixture(autouse=True)
+def fresh_model_slots(monkeypatch):
+    """A semaphore belongs to the event loop where it first waited, and every test has its own."""
+    from dexora.server.core.config import settings
+    from dexora.server.engines import why
+
+    monkeypatch.setattr(why, "_slots", asyncio.Semaphore(settings.xai_max_concurrent))
