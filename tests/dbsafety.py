@@ -33,7 +33,7 @@ async def migrate_and_clean(url: str) -> None:
     try:
         await conn.execute(
             "TRUNCATE traces, api_keys, drift_alerts, drift_baselines, users, model_keys,"
-            " daily_usage, decision_tests CASCADE"
+            " daily_usage, decision_tests, demo_recording CASCADE"
         )
     finally:
         await conn.close()

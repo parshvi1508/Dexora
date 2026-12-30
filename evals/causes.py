@@ -130,12 +130,17 @@ async def run_case(case: dict, model: str) -> dict:
     # The question always matters, and nobody needs a tool to know that.
     parts = [p for p in result["parts"] if p["kind"] != "question"]
     planted = next(i for i, p in enumerate(parts) if case["planted"] in p["text"])
+    effects = [p["effect"] or 0 if p["changed"] else 0 for p in parts]
+    together = result["together"]
+    if together and not any(effects):  # parts that hide each other are blamed as one
+        blamed = {id(result["parts"][n]) for n in together["parts"]}
+        effects = [together["effect"] if id(p) in blamed else 0 for p in parts]
     output = " ".join([recorded.text, *(json.dumps(c) for c in recorded.calls)]).replace("_", " ")
     return {
         "status": "ok",
-        "why": credit([p["effect"] or 0 if p["changed"] else 0 for p in parts], planted),
+        "why": credit(effects, planted),
         "text_overlap": credit([overlap(p["text"], output) for p in parts], planted),
-        "blamed": [p["text"] for p in parts if p["changed"]],
+        "blamed": [p["text"] for p, e in zip(parts, effects, strict=True) if e],
     }
 
 

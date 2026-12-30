@@ -4,7 +4,7 @@ Two things are measured: whether **Why?** names the real cause, and whether **Ch
 
 ## Why?
 
-**Gate passed** on 30 December 2026: all 30 cases, `gpt-oss:20b` run with Ollama on a Kaggle GPU (two T4), 7 minutes.
+**Gate passed** on 30 December 2026, before **Why?** compared arguments and combinations. It has not been repeated since: all 30 cases, `gpt-oss:20b` run with Ollama on a Kaggle GPU (two T4), 7 minutes.
 
 | Cases | Why? | Plain text overlap |
 |---|---|---|
@@ -33,7 +33,7 @@ It sends the made-up calls to `XAI_LLM_API_URL`, about 20 to 30 per case. Run it
 
 **No result yet.** Until a run is recorded here, do not quote one.
 
-`hotpot.py` uses [HotpotQA](https://hotpotqa.github.io) (distractor setting, validation split). Each question comes with 10 Wikipedia paragraphs, and annotators marked the 2 that hold the answer. The model answers from the paragraphs, and the paragraph **Why?** puts first should be a marked one. If several share first place, the score is the share of marked ones among them.
+`hotpot.py` uses [HotpotQA](https://hotpotqa.github.io) (distractor setting, validation split). Each question comes with 10 Wikipedia paragraphs, and annotators marked the 2 that hold the answer. The model answers from the paragraphs, and the paragraph **Why?** puts first should be a marked one. If several share first place, the score is the share of marked ones among them. When paragraphs decide only together, they share first place (`only_together` counts these cases).
 
 - **`why_top_is_marked`**: over all answers that were right. A decision that does not repeat, or for which no paragraph is blamed, counts as a miss.
 - **`text_overlap_top_is_marked`**: the same for the paragraph that shares most words with the answer.
@@ -45,7 +45,9 @@ A model may know an answer without the paragraphs. Then none of them is the caus
 python -m evals.hotpot --model openai/gpt-oss-20b --cases 50 --out hotpot.json
 ```
 
-One case takes about 20 calls to `XAI_LLM_API_URL`. The questions are read from huggingface.co and not stored here. Run it again to continue after a stop. The questions are a fixed random sample, so nobody can pick the good ones.
+The easiest way is [notebooks/kaggle_why_benchmarks.ipynb](../notebooks/kaggle_why_benchmarks.ipynb): it runs both benchmarks on a free Kaggle GPU.
+
+One case takes about 20 to 40 calls to `XAI_LLM_API_URL`. The questions are read from huggingface.co and not stored here. Run it again to continue after a stop. The questions are a fixed random sample, so nobody can pick the good ones.
 
 # Detector evaluation
 

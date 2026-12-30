@@ -11,7 +11,7 @@ Backend WebSocket infrastructure exists in `dexora/server/api/traces.py`:
 - `ConnectionManager` class with connect/disconnect/broadcast
 - Redis pub/sub subscriber loop on channels: `trace:new`, `attribution:ready`, `drift:alert`
 - `/ws/traces` endpoint with API key auth via `?token=` query param
-- Per-IP connection limits (`ws_max_per_ip=10`)
+- Connection limit per workspace (`ws_max_per_workspace=20`). Behind a proxy all clients share one IP
 - Global connection cap (`ws_max_connections=100`)
 - Auto-reconnect on Redis subscriber failure
 - Graceful shutdown on app teardown

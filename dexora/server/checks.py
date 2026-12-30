@@ -404,7 +404,7 @@ async def apply_retention(db: DatabasePool, blob: BlobStore, days: int) -> int:
             return deleted
 
 
-async def _poll(name: str, step: Callable[[], Awaitable[bool]]) -> None:
+async def poll(name: str, step: Callable[[], Awaitable[bool]]) -> None:
     """Repeat `step`. The pause doubles while there is nothing to do and ends on wake_workers()."""
     wake = asyncio.Event()
     _wakeups.add(wake)
@@ -443,8 +443,8 @@ async def run_workers(db: DatabasePool, blob: BlobStore, notify: Notify) -> None
     async with httpx.AsyncClient(timeout=10.0) as client, asyncio.TaskGroup() as group:
         if judge_ready():
             for _ in range(max(1, settings.check_concurrency)):
-                group.create_task(_poll("check worker", lambda: process_next(db, blob, notify)))
+                group.create_task(poll("check worker", lambda: process_next(db, blob, notify)))
         if settings.alert_webhook_url:
-            group.create_task(_poll("alert worker", lambda: send_next_alert(db, client)))
+            group.create_task(poll("alert worker", lambda: send_next_alert(db, client)))
         if settings.retention_days > 0:
-            group.create_task(_poll("retention", retention))
+            group.create_task(poll("retention", retention))

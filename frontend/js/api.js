@@ -123,7 +123,8 @@ export const tryModel = (spanId, model) =>
   request(`/spans/${id(spanId)}/try-model`, { method: 'POST', body: JSON.stringify({ model }) });
 
 export const getCost = (spanId) => request(`/spans/${id(spanId)}/attribution/cost`);
-export const runDemo = () => request('/demo', { method: 'POST' });
+/** The recorded run with its explanation, or a new run on the model. */
+export const runDemo = (live = false) => request(live ? '/demo?live=true' : '/demo', { method: 'POST' });
 export const logout = () => request('/auth/logout', { method: 'POST' });
 export const deleteWorkspace = () => request('/auth/workspace', { method: 'DELETE' });
 export const saveModelKey = (body) => request('/model-key', { method: 'PUT', body: JSON.stringify(body), mayBeForbidden: true });

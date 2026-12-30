@@ -69,7 +69,7 @@ class Settings(BaseSettings):
     router_medium_model: str = "openai/gpt-oss-20b"
     router_large_model: str = "openai/gpt-oss-120b"
     ws_max_connections: int = 100
-    ws_max_per_ip: int = 10
+    ws_max_per_workspace: int = 20
     ws_ping_interval: int = 30
     rate_limit_max_keys: int = 10000
     rate_limit_per_minute: int = 300
@@ -84,6 +84,9 @@ class Settings(BaseSettings):
     # Encrypts the model keys of workspaces. Changing it makes the stored ones unreadable.
     secret_key: str = ""
     workspace_mb_per_day: int = 5  # recorded data of one signed-up workspace
+    # Model calls a day that one workspace or team may repeat with Why?, what-if, model trials and
+    # tests. Each click costs 3 to about 60. 0 means no limit.
+    workspace_calls_per_day: int = 2000
     # The demo agent and its Why? are paid with XAI_LLM_API_KEY. Model calls a day; 0 turns it off.
     demo_calls_per_day: int = 0
     demo_calls_per_workspace: int = 45

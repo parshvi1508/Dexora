@@ -15,46 +15,46 @@ class TestConnectionManager:
     def test_initial_state(self) -> None:
         mgr = ConnectionManager()
         assert mgr.total == 0
-        assert mgr.ip_count("1.2.3.4") == 0
+        assert mgr.count("default") == 0
 
     @pytest.mark.asyncio
     async def test_connect_disconnect(self) -> None:
         mgr = ConnectionManager()
         ws = AsyncMock()
-        await mgr.connect(ws, "1.2.3.4")
+        await mgr.connect(ws, "default")
         assert mgr.total == 1
-        assert mgr.ip_count("1.2.3.4") == 1
+        assert mgr.count("default") == 1
 
-        mgr.disconnect(ws, "1.2.3.4")
+        mgr.disconnect(ws)
         assert mgr.total == 0
-        assert mgr.ip_count("1.2.3.4") == 0
+        assert mgr.count("default") == 0
 
     @pytest.mark.asyncio
-    async def test_multiple_ips(self) -> None:
+    async def test_counts_each_workspace(self) -> None:
         mgr = ConnectionManager()
         ws1, ws2 = AsyncMock(), AsyncMock()
-        await mgr.connect(ws1, "1.1.1.1")
-        await mgr.connect(ws2, "2.2.2.2")
+        await mgr.connect(ws1, "default")
+        await mgr.connect(ws2, "other")
         assert mgr.total == 2
-        assert mgr.ip_count("1.1.1.1") == 1
-        assert mgr.ip_count("2.2.2.2") == 1
+        assert mgr.count("default") == 1
+        assert mgr.count("other") == 1
 
     @pytest.mark.asyncio
-    async def test_same_ip_multiple(self) -> None:
+    async def test_same_workspace_multiple(self) -> None:
         mgr = ConnectionManager()
         ws1, ws2 = AsyncMock(), AsyncMock()
-        await mgr.connect(ws1, "1.1.1.1")
-        await mgr.connect(ws2, "1.1.1.1")
-        assert mgr.ip_count("1.1.1.1") == 2
-        mgr.disconnect(ws1, "1.1.1.1")
-        assert mgr.ip_count("1.1.1.1") == 1
+        await mgr.connect(ws1, "default")
+        await mgr.connect(ws2, "default")
+        assert mgr.count("default") == 2
+        mgr.disconnect(ws1)
+        assert mgr.count("default") == 1
 
     @pytest.mark.asyncio
     async def test_broadcast_sends_to_all(self) -> None:
         mgr = ConnectionManager()
         ws1, ws2 = AsyncMock(), AsyncMock()
-        await mgr.connect(ws1, "1.1.1.1")
-        await mgr.connect(ws2, "2.2.2.2")
+        await mgr.connect(ws1, "default")
+        await mgr.connect(ws2, "default")
 
         data = {"event": "trace:new", "data": {"trace_id": "abc", "tenant_id": "default"}}
         await mgr.broadcast(data)
@@ -65,8 +65,8 @@ class TestConnectionManager:
     async def test_broadcast_stays_within_the_tenant(self) -> None:
         mgr = ConnectionManager()
         ws_a, ws_b = AsyncMock(), AsyncMock()
-        await mgr.connect(ws_a, "1.1.1.1", "tenant-a")
-        await mgr.connect(ws_b, "2.2.2.2", "tenant-b")
+        await mgr.connect(ws_a, "tenant-a")
+        await mgr.connect(ws_b, "tenant-b")
 
         await mgr.broadcast({"event": "trace:new", "data": {"tenant_id": "tenant-a"}})
         ws_a.send_json.assert_called_once()
@@ -82,8 +82,8 @@ class TestConnectionManager:
         ws_alive = AsyncMock()
         ws_dead = AsyncMock()
         ws_dead.send_json.side_effect = Exception("connection closed")
-        await mgr.connect(ws_alive, "1.1.1.1")
-        await mgr.connect(ws_dead, "2.2.2.2")
+        await mgr.connect(ws_alive, "default")
+        await mgr.connect(ws_dead, "default")
         assert mgr.total == 2
 
         await mgr.broadcast({"event": "test", "data": {"tenant_id": "default"}})
@@ -93,7 +93,7 @@ class TestConnectionManager:
     async def test_disconnect_idempotent(self) -> None:
         mgr = ConnectionManager()
         ws = AsyncMock()
-        mgr.disconnect(ws, "1.1.1.1")
+        mgr.disconnect(ws)
         assert mgr.total == 0
 
 
@@ -102,7 +102,7 @@ class TestBroadcastEnvelope:
     async def test_envelope_has_timestamp(self) -> None:
         mgr = ConnectionManager()
         ws = AsyncMock()
-        await mgr.connect(ws, "1.1.1.1")
+        await mgr.connect(ws, "default")
 
         envelope = {
             "event": "trace:new",

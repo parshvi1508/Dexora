@@ -10,10 +10,10 @@ import orjson
 from dexora.server.core.blob import BlobStore
 from dexora.server.core.db import DatabasePool
 from dexora.server.core.jsonsafe import clean_json, loads
+from dexora.server.engines.decisions import Decision, arguments
 from dexora.server.engines.why import (
     RUNS,
     Call,
-    Decision,
     NotReplayable,
     _repeat,
     load_call,
@@ -30,12 +30,28 @@ def judge(decision: Decision, expect: dict) -> str | None:
     tools = expect.get("tools")
     if tools is not None and list(decision.tools) != sorted(tools):
         return f"called {', '.join(decision.tools) or 'no tool'}, not {', '.join(tools) or 'none'}"
+    for name, wanted in (expect.get("args") or {}).items():
+        given = [v for (_, _, path), v in arguments(decision).items() if path == name]
+        if not any(_is(v, wanted) for v in given):
+            return f"{name} is {', '.join(map(str, given)) or 'missing'}, not {wanted}"
     said = " ".join([decision.text, orjson.dumps(decision.calls).decode()]).lower()
     if (need := expect.get("must_contain")) and need.lower() not in said:
         return f"does not contain {need!r}"
     if (ban := expect.get("must_not_contain")) and ban.lower() in said:
         return f"contains {ban!r}"
     return None
+
+
+def _is(value: Any, wanted: str) -> bool:
+    """Whether an argument has the value that a person typed."""
+    if isinstance(value, bool):
+        return wanted.strip().lower() == str(value).lower()
+    if isinstance(value, (int, float)):
+        try:
+            return float(wanted) == value
+        except ValueError:
+            return False
+    return str(value).casefold().split() == wanted.casefold().split()
 
 
 def with_system(messages: list[dict], system: str) -> list[dict]:

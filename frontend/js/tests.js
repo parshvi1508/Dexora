@@ -29,6 +29,7 @@ export async function loadTests() {
 function expected(expect) {
   const rules = [];
   if (Array.isArray(expect?.tools)) rules.push(expect.tools.length ? `calls ${expect.tools.map(str).join(', ')}` : 'calls no tool');
+  for (const [name, value] of Object.entries(expect?.args || {})) rules.push(`gives ${name}: ${str(value)}`);
   if (expect?.must_contain) rules.push(`contains "${str(expect.must_contain)}"`);
   if (expect?.must_not_contain) rules.push(`does not contain "${str(expect.must_not_contain)}"`);
   return `Right when the answer ${rules.join(' and ')}.`;
@@ -89,9 +90,12 @@ function ciHelp() {
 }
 
 /** Offered under a cause: save the step without it, and what the right decision is. */
-export function testForm(spanId, causes, active) {
-  const without = causes[0]?.example;
-  const tools = list(without?.tools).map(str);
+export function testForm(spanId, causes, result, active) {
+  const tools = list(result?.example?.tools).map(str);
+  const args = list(result?.changes).filter((c) => c.to !== null && typeof c.to !== 'object').map((c, n) => ({
+    name: str(c.argument),
+    input: h('input', { type: 'text', id: `test-arg-${n}`, class: 'input-field', maxlength: '500', autocomplete: 'off', value: String(c.to) }),
+  }));
   const name = h('input', { type: 'text', id: 'test-name', class: 'input-field', maxlength: '200', required: true, autocomplete: 'off', value: tools.length ? `Must call ${tools.join(', ')}` : '' });
   const right = h('input', { type: 'text', id: 'test-right', class: 'input-field', maxlength: '500', required: true, autocomplete: 'off', value: tools.join(', ') });
   const error = h('p', { class: 'cf-error hidden', role: 'alert' });
@@ -106,6 +110,8 @@ export function testForm(spanId, causes, active) {
         const body = { span_id: spanId, name: name.value.trim(), remove_parts: causes.map((p) => p.index) };
         if (tools.length) body.expect_tools = wanted.split(',').map((t) => t.trim()).filter(Boolean);
         else body.must_contain = wanted;
+        const typed = args.map((a) => [a.name, a.input.value.trim()]).filter(([, value]) => value);
+        if (typed.length) body.expect_args = Object.fromEntries(typed);
         try {
           await api.createTest(body);
           if (active()) box.replaceWith(h('p', { class: 'notice', role: 'status' }, 'Saved. ', h('a', { href: '#/tests' }, 'Open Tests'), ' to run it.'));
@@ -116,9 +122,10 @@ export function testForm(spanId, causes, active) {
         }
       },
     },
-    h('p', {}, 'Saves this step without the parts above. The test fails when the decision is not the right one.'),
+    h('p', {}, 'Saves this step with your question but without the instructions, memories or documents that caused it. The test fails when the decision is not the right one.'),
     h('label', { for: 'test-name' }, 'Name'), name,
     h('label', { for: 'test-right' }, tools.length ? 'The right tool (several: separate with commas)' : 'The right answer contains'), right,
+    args.map((a) => [h('label', { for: a.input.id }, `The right ${a.name} (empty: any)`), a.input]),
     h('div', { class: 'try-actions' }, button), error));
   return box;
 }

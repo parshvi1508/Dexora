@@ -65,7 +65,7 @@ async def queue(monkeypatch):
     monkeypatch.setattr(settings, "check_poll_seconds", 0.01)
     monkeypatch.setattr(settings, "check_idle_poll_seconds", 3600.0)
     q = Queue()
-    task = asyncio.create_task(checks._poll("test", q.step))
+    task = asyncio.create_task(checks.poll("test", q.step))
     yield q
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
@@ -96,7 +96,7 @@ async def test_work_that_arrives_during_a_look_is_not_missed(monkeypatch) -> Non
             checks.wake_workers()
         return False
 
-    task = asyncio.create_task(checks._poll("test", step))
+    task = asyncio.create_task(checks.poll("test", step))
     await _until(lambda: looks == 2, timeout=1.0)
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)

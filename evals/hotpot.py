@@ -89,12 +89,17 @@ async def run_case(row: dict, model: str, params: dict) -> dict:
         return {"status": "parts_do_not_match", "parts": len(found)}
     gold = [g for _, g in found]
     effects = [(p["effect"] or 0.0) if p["changed"] else 0.0 for p, _ in found]
+    together = result["together"]
+    if together and not any(effects):  # paragraphs that hide each other are blamed as one
+        blamed = {id(result["parts"][n]) for n in together["parts"]}
+        effects = [together["effect"] if id(p) in blamed else 0.0 for p, _ in found]
     return {
         "status": "ok",
         "why": gold_share(effects, gold),
         "text_overlap": gold_share([overlap(p["text"], recorded.text) for p, _ in found], gold),
-        "blamed": sum(p["changed"] for p, _ in found),
-        "blamed_and_marked": sum(p["changed"] and g for p, g in found),
+        "only_together": bool(together) and any(effects),
+        "blamed": sum(e > 0 for e in effects),
+        "blamed_and_marked": sum(e > 0 and g for e, g in zip(effects, gold, strict=True)),
     }
 
 
@@ -118,6 +123,7 @@ def summary(done: dict[str, dict], cases: int, model: str) -> dict:
         "not_reproduced": unstable,
         # The model can know an answer without the context. Then no paragraph is the cause.
         "no_paragraph_blamed": len(ok) - len(named),
+        "only_together": sum(r["only_together"] for r in ok),
         "why_top_is_marked": rate(sum(r["why"] for r in ok), scored),
         "why_top_is_marked_when_it_blames": rate(sum(r["why"] for r in named), len(named)),
         "text_overlap_top_is_marked": rate(sum(r["text_overlap"] for r in ok), scored),

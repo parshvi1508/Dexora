@@ -1,5 +1,5 @@
 import * as api from './api.js';
-import { attributionReady, loadAttribution, resetAttribution } from './attribution.js';
+import { attributionReady, loadAttribution, onDemo, resetAttribution } from './attribution.js';
 import { loadCheckDetail, loadChecks, refreshChecks, resetChecks, setCheckAgent } from './checks.js';
 import { initParticles, toast } from './components.js';
 import { byId, num, pick, show } from './dom.js';
@@ -102,19 +102,19 @@ byId('btn-forget-key').addEventListener('click', async () => {
   }
 });
 
-/** Runs the demo agent now and opens the step where it decided. */
-async function runDemo(button) {
+/** Opens the recorded demo run, or runs the agent now, and shows the step where it decided. */
+async function runDemo(button, live = false) {
   const label = button.textContent;
   button.disabled = true;
-  button.textContent = 'The agent is running...';
+  button.textContent = live ? 'The agent is running...' : 'Opening the demo...';
   try {
-    const run = await api.runDemo();
+    const run = await api.runDemo(live);
     if (!api.isSignedIn()) await api.loadSession();
     history.replaceState(null, '', `#/attribution/${run.span_id}`);
     unlock();
   } catch (err) {
     if (document.body.classList.contains('locked')) showKeyMessage(err.message);
-    else toast(err.message, 'error');
+    else toast(live ? `The live run did not work: ${err.message}` : err.message, 'error');
   } finally {
     button.disabled = false;
     button.textContent = label;
@@ -123,6 +123,7 @@ async function runDemo(button) {
 for (const id of ['btn-demo-start', 'btn-demo-run']) {
   byId(id).addEventListener('click', (e) => runDemo(e.currentTarget));
 }
+onDemo(runDemo);
 
 /** Older versions accepted ?api_key=. URLs end up in history and logs, so drop it unread. */
 function stripKeyFromUrl() {

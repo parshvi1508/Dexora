@@ -34,12 +34,12 @@ Render runs the server, which is the API and the web page together. Neon stores 
    2. In Render, open the service, then **Environment**, and set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`.
    3. Anyone with a GitHub account can now make a workspace. Each one uses its own model key, never yours.
 
-   The demo button spends your `XAI_LLM_API_KEY`, at most `DEMO_CALLS_PER_DAY` calls a day. Set it to `0` to hide the button.
+   The demo spends your `XAI_LLM_API_KEY`, at most `DEMO_CALLS_PER_DAY` calls a day. Once a day the server runs the demo agent, explains it, and keeps the result. Visitors see that recording, so the demo also works when the model is out of quota. A new server has none until the first run succeeds; the log then says `demo recorded`. Set the limit to `0` to hide the button.
 
    If your service existed before these settings, Render does not ask for the new values. Add the two GitHub values and check that `SECRET_KEY` and `DEMO_CALLS_PER_DAY` are there.
 5. **Check.** Open `https://YOUR-SERVICE.onrender.com` and enter the admin key. Then create an ingest key, as shown under [Check it](#check-it).
 
-While the service sleeps, checks that are still waiting do not run. They continue when it wakes. A long-running app keeps retrying its traces, but a short script can exit before the service is awake and lose them: open the site once before you run such a script.
+While the service sleeps, checks and explanations that are still waiting do not run. They continue when it wakes. To avoid the slow first request, let an uptime monitor open `/api/v1/live` every 10 minutes. That uses about 730 of the 750 free hours a month, so run no other free service in the same account, and it does not wake the database. A long-running app keeps retrying its traces, but a short script can exit before the service is awake and lose them: open the site once before you run such a script.
 
 ## Your own server
 

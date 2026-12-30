@@ -10,6 +10,7 @@ import orjson
 import pytest
 
 from dexora.server.engines import why
+from dexora.server.engines.decisions import Reference, contradicts
 from dexora.server.engines.llm_client import ChatError, GroqClient
 from dexora.server.engines.why import Call, Decision, NotReplayable
 
@@ -113,6 +114,131 @@ class TestExplain:
         model(lambda *_: ChatError("does not serve", fatal=True))
         with pytest.raises(NotReplayable, match="does not serve"):
             await why.explain(tool_call())
+
+
+def refund(amount: object, note: str = "") -> dict:
+    return use("refund", orjson.dumps({"amount": amount, "note": note}).decode())
+
+
+def recorded_refund(amount: object, note: str = "") -> Decision:
+    return Decision.of("", [("refund", {"amount": amount, "note": note})])
+
+
+class TestArguments:
+    LIMIT = "Refunds are ten times the price."
+
+    def call(self, recorded: Decision, **kwargs) -> Call:
+        system = f"You are a support agent.\n{self.LIMIT}\nBe brief."
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": "Refund my 50 euro lamp."},
+        ]
+        return tool_call(messages=messages, recorded=recorded, **kwargs)
+
+    async def test_the_cause_of_a_wrong_argument_is_found(self, model) -> None:
+        model(lambda t, _: refund(500 if self.LIMIT in t else 50))
+        result = await why.explain(self.call(recorded_refund(500)))
+        (cause,) = [p for p in result["parts"] if p["changed"]]
+        assert cause["text"] == self.LIMIT
+        assert cause["changes"] == [
+            {"tool": "refund", "argument": "amount", "from": 500, "to": 50}
+        ]
+
+    async def test_another_tool_counts_more_than_another_argument(self, model) -> None:
+        def decide(text: str, _: int) -> dict:
+            if "Be brief" not in text:
+                return use("ask_human")
+            return refund(500 if self.LIMIT in text else 50)
+
+        model(decide)
+        result = await why.explain(self.call(recorded_refund(500)))
+        effects = {p["text"]: p["effect"] for p in result["parts"] if p["changed"]}
+        assert effects == {"Be brief.": 1.0, self.LIMIT: 0.5}
+
+    async def test_wording_that_varies_by_itself_is_not_blamed(self, model) -> None:
+        notes = ["sorry about the lamp", "here is money back", "we refund you today",
+                 "a new one will come soon", "thanks for your message friend"]  # fmt: skip
+        model(lambda _, n: refund(50, notes[n % 5]))
+        result = await why.explain(self.call(recorded_refund(50, notes[0])))
+        assert not any(p["changed"] for p in result["parts"])
+        assert "some_arguments_vary" in result["flags"]
+
+    async def test_an_argument_that_the_repeats_do_not_give_is_reported(self, model) -> None:
+        model(lambda *_: refund(50))
+        result = await why.explain(self.call(recorded_refund(500)))
+        assert result["status"] == "ok"
+        assert result["not_repeated"] == [
+            {"tool": "refund", "argument": "amount", "from": 500, "to": 50}
+        ]
+        assert "arguments_not_repeated" in result["flags"]
+
+    def test_values(self) -> None:
+        ref = Reference.of([recorded_refund(50, "Sent to Porto")] * 3)
+        assert not ref.changes(recorded_refund(50.0, "sent  to porto"))
+        assert ref.changes(recorded_refund("50", "Sent to Porto"))
+        assert ref.changes(recorded_refund(50, "Sent to Braga"))
+        nested = Decision.of("", [("f", '{"to": [{"id": 1}, {"id": 2}]}')])
+        other = Decision.of("", [("f", '{"to": [{"id": 1}, {"id": 3}]}')])
+        assert Reference.of([nested]).changes(other)[0]["argument"] == "to[1].id"
+
+    async def test_doubts_are_said(self, model) -> None:
+        model(lambda *_: use("send_email"))
+        messages = [{"role": "user", "content": "Mail [REDACTED] now"}]
+        result = await why.explain(tool_call(messages=messages))
+        assert result["flags"] == ["prompt_was_redacted", "temperature_not_recorded"]
+        result = await why.explain(tool_call(params={"temperature": 1}))
+        assert result["flags"] == []
+
+
+class TestCombinations:
+    async def test_two_memories_that_say_the_same(self, model) -> None:
+        said = ["Memory: prefers email", "Rule: this customer gets email"]
+        other = [f"Fact {n}: nothing of use" for n in range(8)]
+        lines = [*other[:3], said[0], *other[3:6], said[1], *other[6:]]
+        messages = [
+            {"role": "system", "content": "\n".join(lines)},
+            {"role": "user", "content": "Call me."},
+        ]
+        fake = model(lambda t, _: use("send_email" if any(x in t for x in said) else "call_phone"))
+        call = tool_call(messages=messages)
+        result = await why.explain(call)
+        assert not any(p["changed"] for p in result["parts"])
+        together = result["together"]
+        assert [result["parts"][n]["text"] for n in together["parts"]] == said
+        assert together["example"]["tools"] == ["call_phone"]
+        assert fake.count <= why.estimate(call, "")["calls_max"]
+
+    @pytest.mark.parametrize("size", [2, 3, 4, 11])
+    async def test_never_more_calls_than_announced_and_always_a_cause(self, model, size) -> None:
+        said = [f"Reason {n} for email" for n in range(size)]
+        messages = [
+            {"role": "system", "content": "\n".join(said + ["Filler"] * (11 - size))},
+            {"role": "user", "content": "Call me."},
+        ]
+        fake = model(lambda t, _: use("send_email" if "Reason" in t else "call_phone"))
+        call = tool_call(messages=messages)
+        result = await why.explain(call)
+        blamed = {result["parts"][n]["text"] for n in result["together"]["parts"]}
+        assert blamed >= set(said)
+        assert fake.count <= why.estimate(call, "")["calls_max"]
+
+    async def test_no_combination_when_one_part_decides(self, model) -> None:
+        model(lambda t, _: use("send_email" if "prefers email" in t else "call_phone"))
+        assert (await why.explain(tool_call()))["together"] is None
+
+
+@pytest.mark.parametrize(
+    ("text", "others", "expected"),
+    [
+        ("Lamps are not refundable.", ["Lamps are refundable."] * 3, True),
+        ("It takes 60 days.", ["It takes 14 days.", "14 days."], True),
+        ("It takes fourteen days.", ["It takes 14 days."], False),
+        ("It costs 1,000 euros", ["It costs 1000 euros"], False),
+        ("no " + "word " * 60, ["word " * 60], False),
+    ],
+)
+def test_a_small_word_can_turn_an_answer_around(text, others, expected) -> None:
+    assert contradicts(text, others) is expected
 
 
 class TestParts:

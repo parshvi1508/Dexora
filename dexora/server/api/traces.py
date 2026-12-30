@@ -583,43 +583,36 @@ async def list_spans(
 
 
 class ConnectionManager:
-    __slots__ = ("_conns", "_subscriber_task", "_ip_counts", "_ips", "_tenants")
+    __slots__ = ("_conns", "_subscriber_task", "_tenants")
 
     def __init__(self) -> None:
         self._conns: list[WebSocket] = []
         self._subscriber_task: asyncio.Task | None = None
-        self._ip_counts: dict[str, int] = {}
-        self._ips: dict[WebSocket, str] = {}
         self._tenants: dict[WebSocket, str] = {}
 
     @property
     def total(self) -> int:
         return len(self._conns)
 
-    def ip_count(self, ip: str) -> int:
-        return self._ip_counts.get(ip, 0)
+    def count(self, tenant_id: str) -> int:
+        """Counted per workspace: behind a proxy, everybody comes from one address."""
+        return sum(t == tenant_id for t in self._tenants.values())
 
-    async def connect(
-        self, ws: WebSocket, client_ip: str, tenant_id: str = DEFAULT_TENANT
-    ) -> None:
-        await ws.accept()
-        self._tenants[ws] = tenant_id
+    async def connect(self, ws: WebSocket, tenant_id: str = DEFAULT_TENANT) -> None:
+        self._tenants[ws] = tenant_id  # before the wait, so that a rush cannot pass the limit
         self._conns.append(ws)
-        self._ips[ws] = client_ip
-        self._ip_counts[client_ip] = self._ip_counts.get(client_ip, 0) + 1
-        log.info("ws client connected, ip=%s total=%d", client_ip, len(self._conns))
+        try:
+            await ws.accept()
+        except BaseException:
+            self.disconnect(ws)
+            raise
+        log.info("ws client connected, total=%d", len(self._conns))
 
-    def disconnect(self, ws: WebSocket, client_ip: str) -> None:
+    def disconnect(self, ws: WebSocket) -> None:
         if ws in self._conns:
             self._conns.remove(ws)
-            self._ips.pop(ws, None)
             self._tenants.pop(ws, None)
-            cnt = self._ip_counts.get(client_ip, 1) - 1
-            if cnt <= 0:
-                self._ip_counts.pop(client_ip, None)
-            else:
-                self._ip_counts[client_ip] = cnt
-            log.info("ws client disconnected, ip=%s total=%d", client_ip, len(self._conns))
+            log.info("ws client disconnected, total=%d", len(self._conns))
 
     async def broadcast(self, data: dict) -> None:
         """Send an event to its tenant. One that names no tenant goes to nobody."""
@@ -636,7 +629,7 @@ class ConnectionManager:
         if dead:
             log.debug("ws broadcast: pruning %d dead connections", len(dead))
         for ws in dead:
-            self.disconnect(ws, self._ips.get(ws, "unknown"))
+            self.disconnect(ws)
 
     async def start_subscriber(self, redis: RedisClient) -> None:
         if self._subscriber_task and not self._subscriber_task.done():
@@ -717,16 +710,15 @@ async def ws_trace_stream(ws: WebSocket) -> None:
         await ws.close(code=4002, reason="too many connections")
         return
 
-    client_ip = ws.client.host if ws.client else "unknown"
-    if ws_manager.ip_count(client_ip) >= settings.ws_max_per_ip:
+    if ws_manager.count(ctx.tenant_id) >= settings.ws_max_per_workspace:
         await ws.accept()
-        await ws.close(code=4003, reason="too many connections from this IP")
+        await ws.close(code=4003, reason="too many connections of this workspace")
         return
 
     redis = ws.app.state.redis
     if redis.enabled:
         await ws_manager.start_subscriber(redis)
-    await ws_manager.connect(ws, client_ip, ctx.tenant_id)
+    await ws_manager.connect(ws, ctx.tenant_id)
     try:
         while True:
             msg = await asyncio.wait_for(ws.receive_text(), timeout=settings.ws_ping_interval * 2)
@@ -739,4 +731,4 @@ async def ws_trace_stream(ws: WebSocket) -> None:
     except (TimeoutError, WebSocketDisconnect):
         pass
     finally:
-        ws_manager.disconnect(ws, client_ip)
+        ws_manager.disconnect(ws)

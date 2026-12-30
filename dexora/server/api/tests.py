@@ -24,12 +24,15 @@ class TestRequest(BaseModel):
     name: CleanStr = Field(min_length=1, max_length=200)
     remove_parts: list[int] = Field(default_factory=list, max_length=50)
     expect_tools: list[CleanStr] | None = Field(default=None, max_length=20)
+    # The right value of an argument, by its name, such as {"amount": "50"}.
+    expect_args: dict[CleanStr, CleanStr] = Field(default_factory=dict, max_length=20)
     must_contain: CleanStr | None = Field(default=None, max_length=500)
     must_not_contain: CleanStr | None = Field(default=None, max_length=500)
 
     @model_validator(mode="after")
     def _something_expected(self) -> Self:
-        if self.expect_tools is None and not self.must_contain and not self.must_not_contain:
+        rules = (self.expect_args, self.must_contain, self.must_not_contain)
+        if self.expect_tools is None and not any(rules):
             raise ValueError("say what the right decision is")
         if any(n < 0 for n in self.remove_parts):
             raise ValueError("parts are numbered from 0")
@@ -67,6 +70,7 @@ async def create_test(
         return error_response(404, "SPAN_NOT_FOUND", "span not found")
     expect = {
         "tools": sorted(payload.expect_tools) if payload.expect_tools is not None else None,
+        "args": payload.expect_args or None,
         "must_contain": payload.must_contain,
         "must_not_contain": payload.must_not_contain,
     }

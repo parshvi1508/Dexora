@@ -43,9 +43,12 @@ SECURITY_HEADERS = {
 
 async def _background(db: DatabasePool, redis: RedisClient, blob: BlobStore) -> None:
     """Connect whatever was down at boot, then run the workers."""
+    from dexora.server.api.attributions import announce
     from dexora.server.api.traces import notify, ws_manager
     from dexora.server.checks import run_workers
+    from dexora.server.demo import keep_recording
     from dexora.server.pipeline import dlq_purge_loop, subscribe_and_process
+    from dexora.server.why_jobs import run_worker
 
     async def publish(channel: str, data: dict) -> None:
         await notify(redis, channel, data)
@@ -69,6 +72,8 @@ async def _background(db: DatabasePool, redis: RedisClient, blob: BlobStore) -> 
         await ensure_bootstrap_key(db, settings.dexora_admin_key)
     async with asyncio.TaskGroup() as group:
         group.create_task(run_workers(db, blob, publish))
+        group.create_task(run_worker(db, blob, announce(redis)))
+        group.create_task(keep_recording(db))
         group.create_task(with_redis())
 
 

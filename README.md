@@ -2,7 +2,7 @@
 
 Dexora shows why an AI agent chose a tool or an answer.
 
-Use it on a server you run, or on a hosted copy where you sign in with GitHub. The SDK records every step of your agent, or you import runs from Langfuse. On a step where a model decided, ask **Why?** Dexora then repeats that call without one part of the prompt at a time, and shows which part changed the decision.
+Use it on a server you run, or on a hosted copy where you sign in with GitHub. The SDK records every step of your agent, or you import runs from Langfuse. On a step where a model decided, ask **Why?** Dexora then repeats that call without one part of the prompt at a time, and shows which part changed the decision: another tool, or another argument for the same tool. When two parts say the same and hide each other, it finds them together.
 
 Example: a support agent sends an email to a customer who asked for a phone call. Dexora repeats the call without the memory "User prefers email". The agent now calls. That memory was the cause.
 
@@ -18,7 +18,7 @@ A run also shows which steps look easy enough for a smaller model, with a button
 
 ## Limits
 
-- **Why? costs model calls.** One explanation often takes 15 or more calls, and sends the recorded prompt to the model provider. The page shows the number of calls, and a price when it is known, before you start. On 30 December 2026 the free Groq plan allowed 100 requests a day per model, which is about five explanations.
+- **Why? costs model calls.** One explanation often takes 15 to 40 calls, and sends the recorded prompt to the model provider. The page shows the number of calls, and a price when it is known, before you start. On 30 December 2026 the free Groq plan allowed 100 requests a day per model, which is about three to five explanations. `WORKSPACE_CALLS_PER_DAY` caps what one workspace can spend.
 - **It needs the same model.** The endpoint must serve the model your agent used. Dexora does not use another model in its place.
 - **It needs a decision that repeats.** If the unchanged prompt gives another result now, Dexora says so and blames nothing.
 - **It tests at most 12 parts, one at a time.** Parts that only matter together are missed, except retrieved documents, which are also removed all at once.
@@ -294,6 +294,7 @@ Set these in `.env`, then run `docker compose up -d` again. [.env.example](https
 | `XAI_LLM_API_KEY` | `JUDGE_API_KEY` if both URLs have the same host | Its key |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | empty | Sign in with GitHub. See [DEPLOYMENT.md](https://github.com/parshvi1508/Dexora/blob/master/DEPLOYMENT.md) |
 | `SECRET_KEY` | empty | Encrypts the model keys that workspaces save |
+| `WORKSPACE_CALLS_PER_DAY` | `2000` | Model calls one workspace may repeat in a day. `0` means no limit |
 | `DEMO_CALLS_PER_DAY` | `0` | Model calls visitors may spend on the demo. `0` hides it |
 | `AUTO_ATTRIBUTION_ENABLED` | `false` | Explain failed and some other runs without a click |
 | `DRIFT_MIN_SAMPLES` | `20` | Runs a drift baseline needs |
