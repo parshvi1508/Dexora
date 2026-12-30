@@ -1,4 +1,4 @@
-"""Bring runs from another tool into Dexora (SPEC 26)."""
+"""Bring runs from another tool into Dexora."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Explanations that were asked for. Postgres holds them, so a restart loses none (SPEC 26)."""
+"""Explanations that were asked for. Postgres holds them, so a restart loses none."""
 
 from __future__ import annotations
 

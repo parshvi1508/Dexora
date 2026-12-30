@@ -3,7 +3,7 @@
 **Status**: Accepted (30 December 2026). Changes ADR-067, which had tenants but no logins.
 
 ## Context
-The hosted copy asked every visitor for an admin key they did not have. SPEC 24 left accounts out of v1, which is right for a self-hosted server and wrong for a public link.
+The hosted copy asked every visitor for an admin key they did not have. The first version had no accounts, which is right for a self-hosted server and wrong for a public link.
 
 ## Decision
 - Sign in with GitHub (OAuth with state and PKCE, no scopes). The first sign-in makes a tenant `gh-<user id>`.

@@ -73,7 +73,7 @@ async function request(path, { acceptStatus, mayBeForbidden, ...opts } = {}) {
     err.code = body?.error?.code;
     err.detail = body?.error?.detail;
     // Ignore a late refusal of a key that has since been replaced.
-    const refused = res.status === 401 || (res.status === 403 && !mayBeForbidden);
+    const refused = res.status === 401 || (res.status === 403 && !mayBeForbidden && !workspace);
     if (refused && keyUsed === apiKey) authHandler(res.status);
     throw err;
   }
@@ -135,6 +135,24 @@ export const listTests = () => request('/tests');
 export const createTest = (body) => request('/tests', { method: 'POST', body: JSON.stringify(body) });
 export const runTest = (testId) => request(`/tests/${id(testId)}/run`, { method: 'POST' });
 export const deleteTest = (testId) => request(`/tests/${id(testId)}`, { method: 'DELETE' });
+
+// ── Workspace ──
+export const getWorkspaceInfo = () => request('/workspace');
+const change = (path, method, body) => request(path, { method, body: body && JSON.stringify(body), mayBeForbidden: true });
+export const setExplainFailures = (on) => change('/workspace/settings', 'PUT', { explain_failures: on });
+export const createInvite = (role) => change('/workspace/invites', 'POST', { role });
+export const withdrawInvite = (inviteId) => change(`/workspace/invites/${id(inviteId)}`, 'DELETE');
+export const joinWorkspace = (token) => change('/workspace/join', 'POST', { token });
+export const switchWorkspace = (tenantId) => change('/workspace/switch', 'POST', { tenant_id: tenantId });
+export const setRole = (userId, role) => change(`/workspace/people/${id(userId)}`, 'PUT', { role });
+export const removePerson = (userId) => change(`/workspace/people/${id(userId)}`, 'DELETE');
+
+// ── Other formats and failed jobs ──
+export const getOtlp = (traceId) => request(`/traces/${id(traceId)}/otlp`);
+export const exportSteps = () => request('/traces/export?limit=100');
+export const importScores = (body) => change('/attributions/import', 'POST', body);
+export const listFailedJobs = () => request('/admin/dlq', { mayBeForbidden: true });
+export const retryFailedJobs = () => change('/admin/dlq/retry', 'POST');
 
 export const listKeys = () => request('/keys');
 export const createKey = (body) => request('/keys', { method: 'POST', body: JSON.stringify(body), mayBeForbidden: true });

@@ -166,7 +166,7 @@ function costView(cost, compute) {
     h('p', { class: 'why-decision-text wrap' }, decisionText(cost.decision))];
   if (!cost.possible) {
     return [...(said || []), h('div', { class: 'notice notice-warning' }, h('p', {}, cost.reason || 'This step cannot be explained.'),
-      cost.paid_by === 'nobody' && h('a', { class: 'btn btn-secondary', href: '#/connect' }, 'Add a model key'))].filter(Boolean);
+      cost.paid_by === 'nobody' && api.getWorkspace()?.role === 'owner' && h('a', { class: 'btn btn-secondary', href: '#/connect' }, 'Add a model key'))].filter(Boolean);
   }
   const price = typeof cost.usd_max === 'number'
     ? `at most about $${cost.usd_max < 0.01 ? cost.usd_max.toFixed(4) : cost.usd_max.toFixed(2)}, plus any hidden reasoning tokens`

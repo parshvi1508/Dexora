@@ -285,10 +285,8 @@ class TestEveryEndpoint:
         trace["spans"][0] |= {"input_data": {"p": "a"}, "output_data": {"r": "b"}}
         await client.post("/api/v1/traces/ingest", json=trace, headers=keys[0])
         await app.state.task_runner.shutdown()
-        resp = await client.get(
-            f"/api/v1/spans/{trace['spans'][0]['id']}/attribution", headers=keys[0]
-        )
-        assert resp.status_code == 200
+        jobs = await app.state.db.fetch("SELECT span_id FROM why_jobs")
+        assert [str(j["span_id"]) for j in jobs] == [trace["spans"][0]["id"]]
 
 
 async def test_rotating_the_admin_key_revokes_the_old_one(app, client, make_api_key) -> None:

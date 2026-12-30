@@ -1,15 +1,17 @@
-"""Admin endpoints: DLQ management per spec 07. The queue holds every tenant's jobs."""
+"""Admin endpoints: DLQ management. The queue holds every tenant's jobs."""
 
 from __future__ import annotations
 
 import logging
+from uuid import UUID
 
 import orjson
 from fastapi import APIRouter, Depends, Query, Request
 
+from dexora.server import why_jobs
+from dexora.server.checks import wake_workers
 from dexora.server.core.auth import AuthContext, require_operator
 from dexora.server.core.errors import soft_endpoint
-from dexora.server.core.redis import attribution_key
 from dexora.server.pipeline import DLQ_KEY, _process_trace, purge_dlq
 
 log = logging.getLogger(__name__)
@@ -62,25 +64,15 @@ async def retry_dlq(
         payload = entry.get("payload", {})
 
         try:
-            if task_type == "attribution":
-                import uuid
-
-                from dexora.server.engines.why import compute_attribution
-
-                span_id = uuid.UUID(payload["span_id"])
-                result = await compute_attribution(
-                    db=db, span_id=span_id, blob=request.app.state.blob
-                )
-                if result:
-                    tenant_id = await db.fetchval(
-                        "SELECT tenant_id FROM spans WHERE id=$1", span_id
-                    )
-                    await redis.delete(attribution_key(tenant_id, span_id))
-                    await redis.publish("attribution:ready", {**result, "tenant_id": tenant_id})
+            if task_type == "trace_dispatch":
+                await _process_trace(db, orjson.loads(payload["data"])["trace_id"])
                 retried += 1
-            elif task_type == "trace_dispatch":
-                trace_id = orjson.loads(payload["data"])["trace_id"]
-                await _process_trace(db, redis, trace_id, request.app.state.blob)
+            elif task_type == "attribution":  # queued by an older version
+                span_id = UUID(payload["span_id"])
+                tenant_id = await db.fetchval("SELECT tenant_id FROM spans WHERE id=$1", span_id)
+                if tenant_id and await why_jobs.request(db, tenant_id, span_id) == "full":
+                    raise RuntimeError("enough explanations are waiting")
+                wake_workers()
                 retried += 1
             else:
                 log.warning("DLQ retry: unknown task_type=%s", task_type)

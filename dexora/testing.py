@@ -1,4 +1,4 @@
-"""`dexora test`: run the saved decision tests of a workspace, for CI (SPEC 26).
+"""`dexora test`: run the saved decision tests of a workspace, for CI.
 
 Reads DEXORA_ENDPOINT and DEXORA_ADMIN_KEY from the environment. Exit code 0: every test passed.
 1: one failed. 2: they could not be run, which must not look like a pass.

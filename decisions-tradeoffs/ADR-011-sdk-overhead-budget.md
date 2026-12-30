@@ -1,7 +1,7 @@
 # ADR-011: SDK Overhead Budget (<1ms)
 
 ## Context
-SDK @trace decorator wraps user code. Overhead must be imperceptible. SPEC 02 target: <1ms per call.
+SDK @trace decorator wraps user code. Overhead must be imperceptible. The target: <1ms per call.
 
 ## Decision
 Overhead budget: SpanContext creation (~0.1ms) + contextvars propagation (~0.05ms) + buffer append (~0.05ms) + flush scheduling (~0.01ms) = <0.3ms typical.

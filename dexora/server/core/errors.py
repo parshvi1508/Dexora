@@ -1,4 +1,4 @@
-"""Standardized error responses per spec."""
+"""Standardized error responses."""
 
 from __future__ import annotations
 

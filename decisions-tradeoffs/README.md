@@ -4,7 +4,7 @@ Each file records one decision, its alternatives and its costs. Old files keep t
 
 **What runs today:** FastAPI on Render, PostgreSQL on Neon, Redis on Upstash when it is configured ([ADR-070](ADR-070-hosting-render-neon-upstash.md)).
 
-The numbers 038 to 062 were set aside in SPECS 15 to 23 for decisions that were never written as files. The specs hold their reasoning.
+The numbers 038 to 062 were set aside for decisions that were never written as files.
 
 | Record | Decision | Status |
 |---|---|---|
@@ -45,14 +45,16 @@ The numbers 038 to 062 were set aside in SPECS 15 to 23 for decisions that were 
 | [ADR-035](ADR-035-rag-segment-decomposition.md) | RAG Prompt Segment Decomposition | Holds |
 | [ADR-036](ADR-036-vanilla-frontend-with-spa-routing.md) | Vanilla JS Frontend with SPA Routing | Holds |
 | [ADR-037](ADR-037-cloud-deployment-strategy.md) | Cloud Deployment Strategy (Free Tier) | Replaced by ADR-070 |
-| [ADR-063](ADR-063-redis-streams-for-trace-dispatch.md) | Redis Streams for Trace Processor Dispatch | Holds |
+| [ADR-063](ADR-063-redis-streams-for-trace-dispatch.md) | Redis Streams for Trace Processor Dispatch | Updated by ADR-075 |
 | [ADR-064](ADR-064-otel-export-bridge-split.md) | Split OTel Compatibility into a Zero-Dep Export Path and an Optional Bridge | Holds |
 | [ADR-065](ADR-065-failure-replay-bundle.md) | Failure Replay as a Serialized Bundle, Not a Live Re-Run | Holds |
 | [ADR-066](ADR-066-self-observability-in-process.md) | In-Process Self-Observability, Not Redis-Backed | Holds |
 | [ADR-067](ADR-067-tenant-id-column-not-tenants-table.md) | tenant_id Column over Separate Tenants Table | Updated by ADR-069 |
 | [ADR-068](ADR-068-replay-on-the-same-model.md) | Why? repeats the call on the same model | Updated by ADR-071 |
-| [ADR-069](ADR-069-github-sign-in-and-guest-demo.md) | GitHub sign-in, sessions as expiring keys, and a guest demo | Holds |
+| [ADR-069](ADR-069-github-sign-in-and-guest-demo.md) | GitHub sign-in, sessions as expiring keys, and a guest demo | Updated by ADR-074 |
 | [ADR-070](ADR-070-hosting-render-neon-upstash.md) | Hosting on Render, Neon and Upstash | Holds |
 | [ADR-071](ADR-071-blame-only-beyond-chance.md) | Blame a part only when chance is an unlikely reason | Holds |
 | [ADR-072](ADR-072-sentences-and-focus.md) | Split at sentences, then narrow a cause down | Holds |
 | [ADR-073](ADR-073-remove-the-first-engine.md) | Remove the first attribution engine and unused files | Holds |
+| [ADR-074](ADR-074-shared-workspaces.md) | Shared workspaces with invites and three roles | Holds |
+| [ADR-075](ADR-075-one-queue-for-explanations.md) | One queue for explanations, and Redis Streams in front of it | Holds |

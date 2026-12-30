@@ -1,4 +1,4 @@
-"""The blueprint's story end to end: record a run, ask why, find the stale memory (SPEC 25)."""
+"""The blueprint's story end to end: record a run, ask why, find the stale memory."""
 
 from __future__ import annotations
 

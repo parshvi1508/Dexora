@@ -1,4 +1,4 @@
-"""Workspaces that people make themselves: users, guests, their limits and model keys (SPEC 26)."""
+"""Workspaces that people make themselves: users, guests, their limits and model keys."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from dexora.server.core.auth import is_signup
 from dexora.server.core.blob import BlobStore
@@ -47,16 +48,23 @@ def chat_url(provider: str) -> str:
 # --- people -------------------------------------------------------------------
 
 
-async def sign_in(db: DatabasePool, github_id: int, login: str) -> str:
-    """The workspace of a GitHub user. The first sign-in makes it."""
-    return await db.fetchval(
-        """INSERT INTO users (github_id, login, tenant_id) VALUES ($1, $2, $3)
-           ON CONFLICT (github_id) DO UPDATE SET login=EXCLUDED.login, last_login_at=now()
-           RETURNING tenant_id""",
-        github_id,
-        login[:100],
-        f"gh-{github_id}",
-    )
+async def sign_in(db: DatabasePool, github_id: int, login: str) -> tuple[str, UUID]:
+    """The own workspace of a GitHub user, and their id. The first sign-in makes both."""
+    async with db.pool.acquire() as conn, conn.transaction():
+        row = await conn.fetchrow(
+            """INSERT INTO users (github_id, login, tenant_id) VALUES ($1, $2, $3)
+               ON CONFLICT (github_id) DO UPDATE SET login=EXCLUDED.login, last_login_at=now()
+               RETURNING tenant_id, id""",
+            github_id,
+            login[:100],
+            f"gh-{github_id}",
+        )
+        await conn.execute(
+            """INSERT INTO workspace_members (tenant_id, user_id, role) VALUES ($1, $2, 'owner')
+               ON CONFLICT DO NOTHING""",
+            *row,
+        )
+    return row["tenant_id"], row["id"]
 
 
 def new_guest() -> str:
@@ -83,6 +91,9 @@ async def delete_workspace(db: DatabasePool, blob: BlobStore, tenant_id: str) ->
             "drift_baselines",
             "decision_tests",
             "model_keys",
+            "workspace_invites",
+            "workspace_settings",
+            "workspace_members",
             "users",
             "api_keys",
         ):

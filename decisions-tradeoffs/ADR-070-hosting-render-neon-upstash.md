@@ -1,6 +1,6 @@
 # ADR-070: Hosting on Render, Neon and Upstash
 
-**Status**: Accepted (30 December 2026). Replaces the hosting parts of ADR-001, ADR-019 and ADR-037, and SPECS 04, 12 and 19.
+**Status**: Accepted (30 December 2026). Replaces the hosting parts of ADR-001, ADR-019 and ADR-037.
 
 ## Context
 Older files name Supabase, Railway and Hugging Face Spaces. Each was a plan at its time. None of them runs Dexora.

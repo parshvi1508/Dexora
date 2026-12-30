@@ -1,4 +1,4 @@
--- Migration 011: explanations survive a restart, and the demo keeps one real run (SPEC 26)
+-- Migration 011: explanations survive a restart, and the demo keeps one real run
 
 -- One row per explanation that is asked for or running. It is deleted when the result is stored.
 CREATE TABLE IF NOT EXISTS why_jobs (

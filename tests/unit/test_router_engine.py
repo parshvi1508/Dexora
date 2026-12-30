@@ -1,4 +1,4 @@
-"""Tests for complexity classifier / inference router per SPEC 06."""
+"""Tests for complexity classifier / inference router."""
 
 from dexora.server.engines.router import ComplexityClassifier
 

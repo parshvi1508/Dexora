@@ -100,13 +100,23 @@ export function formatMs(ms) {
   return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
 
+/** Give the user a file made on this page. */
+export function saveJson(name, data) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 /** Code block with a copy button. */
 export function codeBlock(text) {
   const btn = h('button', { class: 'btn btn-ghost code-copy', type: 'button' }, 'Copy');
   const pre = h('pre', { tabindex: '0' }, h('code', {}, text));
   btn.addEventListener('click', async () => {
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(pre.textContent);
       btn.textContent = 'Copied';
     } catch {
       // No clipboard access (plain HTTP on another host): select it for a manual copy.

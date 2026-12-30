@@ -1,4 +1,4 @@
--- Migration 009: explanations by counterfactual runs (SPEC 25)
+-- Migration 009: explanations by counterfactual runs
 -- details holds what the scores alone cannot say: the model, the unchanged runs, and the reason
 -- when a step could not be explained.
 

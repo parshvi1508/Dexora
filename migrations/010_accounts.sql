@@ -1,4 +1,4 @@
--- Migration 010: sign-in, model keys, demo runs and saved tests (SPEC 26, ADR-069)
+-- Migration 010: sign-in, model keys, demo runs and saved tests (ADR-069)
 
 CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

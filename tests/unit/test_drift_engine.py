@@ -1,4 +1,4 @@
-"""Drift: real changes are found, small samples are not called drift (SPEC 25)."""
+"""Drift: real changes are found, small samples are not called drift."""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ class TestDecision:
     )
     @pytest.mark.parametrize("n", [MIN_WINDOW, WINDOW])
     def test_stable_agents_raise_no_alarm(self, weights, n) -> None:
-        """SPEC 00 asks for no false alarm in 100 stable runs. This allows 1 in 200 looks."""
+        """At most one false alarm in 100 stable runs. This allows 1 in 200 looks."""
         rng = random.Random(1)
         looks = 2000
         alarms = sum(

@@ -7,6 +7,7 @@ import { loadDrift, resetDrift } from './drift.js';
 import { loadHealth } from './health.js';
 import { loadConnect, resetConnect } from './connect.js';
 import { loadTests, resetTests } from './tests.js';
+import { offerInvite, showSwitcher, takeInvite, waitingInvite } from './people.js';
 import { getCurrentView, handleRoute, leavePage, register } from './router.js';
 import { resetTry } from './try.js';
 import { loadTraceDetail, loadTraces, refreshTraces, resetTraces, setTraceFilter } from './traces.js';
@@ -26,7 +27,7 @@ const REFUSED = {
 register('#/', 'view-traces', 'traces', () => { loadTraces(); updateHeroStats(); });
 register('#/checks', 'view-checks', 'checks', () => loadChecks());
 register('#/checks/:id', 'view-check', 'checks', (p) => loadCheckDetail(p.id));
-register('#/try', 'view-try', 'try', () => {});
+register('#/try', 'view-try', 'checks', () => {});
 register('#/traces', 'view-traces', 'traces', () => { loadTraces(); updateHeroStats(); });
 register('#/drift', 'view-drift', 'drift', () => loadDrift());
 register('#/traces/:id', 'view-detail', 'traces', (p) => loadTraceDetail(p.id));
@@ -34,7 +35,10 @@ register('#/attribution/:id', 'view-attribution', 'traces', (p) => loadAttributi
 register('#/connect', 'view-keys', 'keys', () => loadConnect());
 register('#/tests', 'view-tests', 'tests', () => loadTests());
 register('#/health', 'view-health', 'health', () => loadHealth());
-window.addEventListener('hashchange', () => { if (api.isSignedIn()) handleRoute(); });
+window.addEventListener('hashchange', () => {
+  if (takeInvite()) boot();
+  else if (api.isSignedIn()) handleRoute();
+});
 
 // ── Key screen ──
 function lock(message = '') {
@@ -59,10 +63,12 @@ function unlock() {
   show(byId('guest-bar'), guest);
   // The demo has one recorded run and no keys, so these pages have nothing to offer a guest.
   for (const link of document.querySelectorAll('.nav-link')) {
-    show(link, !guest || !['drift', 'checks', 'try', 'keys'].includes(link.dataset.view));
+    show(link, !guest || !['drift', 'checks', 'keys'].includes(link.dataset.view));
   }
+  showSwitcher();
   api.connectWs();
   handleRoute();
+  if (api.getWorkspace()?.kind === 'github') offerInvite();
 }
 
 function showKeyMessage(message) {
@@ -216,11 +222,15 @@ async function boot(message) {
   byId('key-entry').open = !ways.demo && !ways.github;
   // Cookies belong to the API's own address, so both links go there.
   for (const id of ['github-entry', 'guest-signin']) byId(id).href = `${api.API_ORIGIN}/api/v1/auth/github`;
+  if (!message && waitingInvite() && api.getWorkspace()?.kind !== 'github') {
+    message = ways.github ? 'You are invited to a shared workspace. Sign in with GitHub to join it.' : 'This server has no GitHub sign-in, so invites do not work here.';
+  }
   if (api.isSignedIn() && !message) unlock();
   else lock(message);
 }
 
 const keyWasInUrl = stripKeyFromUrl();
+takeInvite();
 if (window.DEXORA_API_BASE) byId('link-docs').href = `${api.API_ORIGIN}/docs`;
 if (keyWasInUrl) {
   boot('Keys are no longer accepted in the page address. That address is in your browser history, so replace the key if others use this browser.');

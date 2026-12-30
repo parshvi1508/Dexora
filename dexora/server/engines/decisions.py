@@ -1,4 +1,4 @@
-"""What a model decided, and whether two decisions are the same (SPEC 25).
+"""What a model decided, and whether two decisions are the same.
 
 Tools are compared by name and then by their arguments. An argument that already differs between
 unchanged runs is not compared, or random wording would be blamed on a part of the prompt.
@@ -7,6 +7,7 @@ unchanged runs is not compared, or random wording would be blamed on a part of t
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
@@ -22,11 +23,18 @@ NOISE_MARGIN = 0.05
 SHORT_WORDS = 3  # a longer argument is free text, such as the body of an email
 SAME_FREE_TEXT = 0.4  # word overlap from which two free texts say the same
 ARGUMENT_EFFECT = 0.5  # the same tool with another argument; another tool counts 1
+SHORT_ANSWER = 12  # words that carry meaning, in an answer compared by what it names
 FACT_WORDS = 40  # in longer texts, one number or "not" says little about the whole
 
 WORDS = re.compile(r"\d+(?:[.,]\d+)*|\w+")
 _NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
 _NEGATION = re.compile(r"\b(?:not|no|never|cannot|without)\b|n['’]t\b", re.IGNORECASE)
+
+# Words that a model adds or drops without saying something else. "not" and "no" are not here.
+_FILLER = frozenset(
+    "a an the of in on at to for from by with and is are was were be been it its this that these"
+    " those he she they his her their as".split()
+)
 
 Key = tuple[str, int, str]  # tool, which of its calls, path of the argument
 
@@ -64,6 +72,28 @@ def overlap(a: str, b: str) -> float:
     wa, wb = Counter(WORDS.findall(a.lower())), Counter(WORDS.findall(b.lower()))
     total = sum(wa.values()) + sum(wb.values())
     return 2 * sum((wa & wb).values()) / total if total else 1.0
+
+
+def _named(text: str) -> set[str]:
+    """The words that carry the meaning of a short answer, singular and without accents."""
+    plain = unicodedata.normalize("NFKD", text.casefold())
+    words = WORDS.findall("".join(c for c in plain if not unicodedata.combining(c)))
+    return {
+        w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w
+        for w in words
+        if w not in _FILLER
+    }
+
+
+def same_answer(a: str, b: str) -> bool:
+    """Whether two short answers name the same, one of them with more words.
+
+    "Bowie" and "It was David Bowie" are one answer. "Kansas City Chiefs" and "Kansas City Royals"
+    are two, although most words match. Longer texts are not decided here."""
+    one, two = _named(a), _named(b)
+    if not one or not two or max(len(one), len(two)) > SHORT_ANSWER:
+        return False
+    return (one <= two or two <= one) and not contradicts(a, [b])
 
 
 def _numbers(text: str) -> set[str]:
@@ -195,6 +225,8 @@ class Reference:
             if run.tools != self.tools:
                 return 1.0, True
             return (ARGUMENT_EFFECT, True) if self.changes(run) else (0.0, False)
+        if any(same_answer(run.text, r.text) for r in self.runs):
+            return 0.0, False
         near = sum(overlap(run.text, r.text) for r in self.runs) / len(self.runs)
         loss = max(0.0, self.agreement - near) / (self.agreement or 1.0)
         if contradicts(run.text, [r.text for r in self.runs]):
@@ -204,6 +236,8 @@ class Reference:
     def matches(self, recorded: Decision) -> bool:
         if self.tools or recorded.tools:
             return recorded.tools == self.tools
+        if any(same_answer(recorded.text, r.text) for r in self.runs):
+            return True
         if contradicts(recorded.text, [r.text for r in self.runs]):
             return False
         near = sum(overlap(recorded.text, r.text) for r in self.runs) / len(self.runs)

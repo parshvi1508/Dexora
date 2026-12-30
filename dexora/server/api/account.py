@@ -1,4 +1,4 @@
-"""Sign-in with GitHub, the demo, and a workspace's own model key (SPEC 26, ADR-069)."""
+"""Sign-in with GitHub, the demo, and a workspace's own model key (ADR-069)."""
 
 from __future__ import annotations
 
@@ -8,12 +8,14 @@ import logging
 import secrets
 from typing import Any
 from urllib.parse import urlencode
+from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
+from dexora.server import workspaces
 from dexora.server.accounts import (
     DEMO_CALLS,
     DEMO_USED_UP,
@@ -35,16 +37,18 @@ from dexora.server.accounts import (
 from dexora.server.api.traces import TraceConflict, record_trace
 from dexora.server.checks import judge_ready
 from dexora.server.core.auth import (
+    NOT_OWNER,
     SESSION_COOKIE,
+    VIEWER,
     AuthContext,
     authenticate,
     create_session,
     hash_api_key,
+    identify,
     is_signup,
     require_admin,
-    require_member,
+    require_owner,
     same_site,
-    verify_api_key,
 )
 from dexora.server.core.config import settings
 from dexora.server.core.errors import error_response, soft_endpoint
@@ -100,6 +104,16 @@ async def _end_session(request: Request) -> None:
         )
 
 
+async def start_session(
+    request: Request, response: Response, tenant_id: str, user_id: UUID
+) -> None:
+    """Sign this browser in to one workspace, in place of the one it was in."""
+    db, hours = request.app.state.db, settings.session_days * 24
+    raw = await create_session(db, tenant_id, hours, user_id)
+    await _end_session(request)
+    _set_session(response, request, raw, hours)
+
+
 # --- who am I -----------------------------------------------------------------
 
 
@@ -113,7 +127,11 @@ async def session(request: Request) -> dict:
     ctx = await authenticate(db, raw) if raw else None
     if ctx is None or ctx.scope != "admin":
         return {**options, "workspace": None}
-    login = await db.fetchval("SELECT login FROM users WHERE tenant_id=$1", ctx.tenant_id)
+    login = await db.fetchval(
+        "SELECT login FROM users WHERE id=$1 OR $1 IS NULL AND tenant_id=$2",
+        ctx.user_id,
+        ctx.tenant_id,
+    )
     row = await db.fetchrow(
         "SELECT provider, key_hint, updated_at FROM model_keys WHERE tenant_id=$1", ctx.tenant_id
     )
@@ -122,6 +140,8 @@ async def session(request: Request) -> dict:
         "workspace": {
             "tenant_id": ctx.tenant_id,
             "login": login,
+            "role": ctx.role,
+            "others": await workspaces.of_user(db, ctx.user_id) if ctx.user_id else [],
             "kind": "guest" if ctx.is_guest else "github" if is_signup(ctx.tenant_id) else "team",
             "model_key": dict(row) if row else None,
             "can_store_model_key": bool(settings.secret_key) and not ctx.is_guest,
@@ -148,6 +168,8 @@ async def remove_workspace(
     request: Request, ctx: AuthContext = Depends(require_admin)
 ) -> Response:
     """Delete the caller's workspace with all runs, keys and tests."""
+    if ctx.role != "owner":
+        return error_response(403, "NOT_OWNER", NOT_OWNER)
     if not is_signup(ctx.tenant_id):
         return error_response(409, "NOT_YOURS", "a team made by the server operator stays")
     await delete_workspace(request.app.state.db, request.app.state.blob, ctx.tenant_id)
@@ -230,12 +252,8 @@ async def github_callback(request: Request, code: str = "", state: str = "") -> 
     except (httpx.HTTPError, ValueError, LookupError, TypeError, AttributeError) as exc:
         log.warning("github sign-in failed: %s", type(exc).__name__)
         return back("failed")
-    db = request.app.state.db
-    tenant_id = await sign_in(db, github_id, login)
-    await _end_session(request)  # a guest's, or an older one
-    hours = settings.session_days * 24
     response = back()
-    _set_session(response, request, await create_session(db, tenant_id, hours), hours)
+    await start_session(request, response, *await sign_in(request.app.state.db, github_id, login))
     return response
 
 
@@ -256,9 +274,11 @@ async def run_demo(
         return error_response(403, "OTHER_SITE", "request from another site")
     db, guest = request.app.state.db, None
     try:
-        ctx = await verify_api_key(request, request.headers.get("x-api-key"))
+        ctx = await identify(request, request.headers.get("x-api-key"))
         if ctx.scope != "admin":
             return error_response(403, "NOT_ADMIN", "this key only sends runs")
+        if ctx.role == "viewer":
+            return error_response(403, "VIEWER", VIEWER)
     except HTTPException:  # no key, or one that no longer works
         ctx, guest = None, new_guest()
     tenant_id = ctx.tenant_id if ctx else str(guest)
@@ -335,7 +355,7 @@ async def _accepted(provider: str, key: str) -> bool:
 @router.put("/model-key", response_model=None)
 @soft_endpoint
 async def put_model_key(
-    payload: ModelKeyRequest, request: Request, ctx: AuthContext = Depends(require_member)
+    payload: ModelKeyRequest, request: Request, ctx: AuthContext = Depends(require_owner)
 ) -> Any:
     if payload.provider not in PROVIDERS:
         return error_response(422, "UNKNOWN_PROVIDER", "choose a provider from the list")
@@ -353,7 +373,7 @@ async def put_model_key(
 @router.delete("/model-key", status_code=204, response_model=None)
 @soft_endpoint
 async def delete_model_key(
-    request: Request, ctx: AuthContext = Depends(require_member)
+    request: Request, ctx: AuthContext = Depends(require_owner)
 ) -> Response:
     await request.app.state.db.execute("DELETE FROM model_keys WHERE tenant_id=$1", ctx.tenant_id)
     return Response(status_code=204)

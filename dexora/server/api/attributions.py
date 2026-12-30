@@ -1,4 +1,4 @@
-"""Why? endpoints: explain a step, read the explanation, and what-if runs (SPEC 25)."""
+"""Why? endpoints: explain a step, read the explanation, and what-if runs."""
 
 from __future__ import annotations
 

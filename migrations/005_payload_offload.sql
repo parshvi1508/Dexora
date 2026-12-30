@@ -1,14 +1,14 @@
 -- Migration 005: Tiered payload storage
 -- Small payloads stay inline in spans.input_data / output_data (JSONB).
 -- Large payloads move to R2; spans.payload_url + payload_inline=false.
--- See SPECS/18_TIERED_STORAGE.md and ADR-042, ADR-043.
+-- Large payloads move to a blob store.
 
 ALTER TABLE spans
     ADD COLUMN IF NOT EXISTS payload_url TEXT,
     ADD COLUMN IF NOT EXISTS payload_inline BOOLEAN NOT NULL DEFAULT TRUE,
     ADD COLUMN IF NOT EXISTS payload_bytes INTEGER;
 
--- Also add new method values for IG + rollout (SPEC 16)
+-- Also add new method values for IG + rollout
 ALTER TABLE attributions DROP CONSTRAINT IF EXISTS attributions_method_check;
 ALTER TABLE attributions ADD CONSTRAINT attributions_method_check
     CHECK (method IN (

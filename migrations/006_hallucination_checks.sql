@@ -1,5 +1,4 @@
 -- Migration 006: v1 hallucination checks and trace ownership
--- See SPECS/24_V1_CONTRACT.md
 
 -- The key that created a trace is the only one allowed to update it.
 ALTER TABLE traces

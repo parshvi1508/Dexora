@@ -60,7 +60,11 @@ async def create_key(
     name = payload.name.strip()
     if not name or name == BOOTSTRAP_NAME:  # startup revokes old keys of that name
         return error_response(422, "INVALID_NAME", "choose another name for this key")
-    raw = await create_api_key(request.app.state.db, payload.scope, name, tenant_id=tenant_id)
+    # A key for reading is personal and ends with the membership. An app keeps recording.
+    owner = ctx.user_id if payload.scope == "admin" else None
+    raw = await create_api_key(
+        request.app.state.db, payload.scope, name, tenant_id=tenant_id, user_id=owner
+    )
     return {"key": raw, "name": name, "scope": payload.scope, "tenant_id": tenant_id}
 
 

@@ -27,7 +27,7 @@ actively changing for the trace-status bug. A few lines of duplication here
 is cheaper than coupling a new, independent feature to code in flux.
 
 ## Rationale
-- A serialized bundle is the right minimum bar (per the task spec): it works
+- A serialized bundle is the right minimum bar: it works
   even when no reference agent is available, and is what a human debugging in
   a terminal actually wants first.
 - Ordering by `(started_at, id)` makes replay deterministic given the same

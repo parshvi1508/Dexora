@@ -1,4 +1,4 @@
-"""Keep a cause that was found as a test, so that the wrong decision cannot come back (SPEC 26)."""
+"""Keep a cause that was found as a test, so that the wrong decision cannot come back."""
 
 from __future__ import annotations
 

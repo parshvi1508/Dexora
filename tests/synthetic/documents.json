@@ -1,0 +1,107 @@
+[
+  {
+    "id": "doc_001",
+    "text": "The CRITICAL vulnerability in the authentication module allows unauthorized access to admin endpoints. Immediate patching required.",
+    "source": "security_audit",
+    "date": "2024-11-15",
+    "topic": "security"
+  },
+  {
+    "id": "doc_002",
+    "text": "Quarterly revenue increased by 15% compared to the previous quarter. The growth was primarily driven by enterprise subscriptions.",
+    "source": "finance_report",
+    "date": "2024-10-01",
+    "topic": "finance"
+  },
+  {
+    "id": "doc_003",
+    "text": "The new caching layer reduced p99 latency from 450ms to 85ms. Redis cluster deployment completed successfully.",
+    "source": "engineering_update",
+    "date": "2024-12-01",
+    "topic": "performance"
+  },
+  {
+    "id": "doc_004",
+    "text": "Customer satisfaction scores dropped to 72% this month. Primary complaints involve slow response times and billing errors.",
+    "source": "support_metrics",
+    "date": "2024-09-20",
+    "topic": "customer"
+  },
+  {
+    "id": "doc_005",
+    "text": "The PRIORITY deployment of the new ML pipeline is scheduled for next sprint. All dependencies have been resolved.",
+    "source": "sprint_planning",
+    "date": "2024-11-28",
+    "topic": "engineering"
+  },
+  {
+    "id": "doc_006",
+    "text": "Database migration from PostgreSQL 14 to 16 completed. Zero downtime achieved using logical replication strategy.",
+    "source": "ops_log",
+    "date": "2024-12-05",
+    "topic": "infrastructure"
+  },
+  {
+    "id": "doc_007",
+    "text": "Market analysis indicates growing demand for AI observability tools. Competitor X raised Series B at $50M valuation.",
+    "source": "market_research",
+    "date": "2024-08-15",
+    "topic": "market"
+  },
+  {
+    "id": "doc_008",
+    "text": "The API rate limiting implementation uses token bucket algorithm with 100 requests per minute per client.",
+    "source": "api_docs",
+    "date": "2024-11-10",
+    "topic": "engineering"
+  },
+  {
+    "id": "doc_009",
+    "text": "Employee retention improved to 94% after implementing flexible work policies. Engineering team satisfaction at 4.2/5.",
+    "source": "hr_report",
+    "date": "2024-07-01",
+    "topic": "hr"
+  },
+  {
+    "id": "doc_010",
+    "text": "The CRITICAL outage on November 3rd was caused by a cascading failure in the message queue. RCA completed.",
+    "source": "incident_report",
+    "date": "2024-11-05",
+    "topic": "reliability"
+  },
+  {
+    "id": "doc_011",
+    "text": "New feature: real-time trace visualization with WebSocket streaming. Beta testing started with 10 pilot customers.",
+    "source": "product_update",
+    "date": "2024-12-08",
+    "topic": "product"
+  },
+  {
+    "id": "doc_012",
+    "text": "Cost optimization reduced cloud spend by 30% through reserved instances and right-sizing compute resources.",
+    "source": "finops_report",
+    "date": "2024-10-15",
+    "topic": "finance"
+  },
+  {
+    "id": "doc_013",
+    "text": "The perturbation-based attribution method achieves 78% accuracy on the benchmark dataset with 500ms median latency.",
+    "source": "ml_evaluation",
+    "date": "2024-11-20",
+    "topic": "ml"
+  },
+  {
+    "id": "doc_014",
+    "text": "Security audit passed with zero critical findings. Two medium-severity issues related to CORS configuration addressed.",
+    "source": "security_review",
+    "date": "2024-09-30",
+    "topic": "security"
+  },
+  {
+    "id": "doc_015",
+    "text": "The drift detection system uses KL divergence with a threshold of 0.15. Alert latency is under 5 seconds.",
+    "source": "system_docs",
+    "date": "2024-11-25",
+    "topic": "ml"
+  }
+]

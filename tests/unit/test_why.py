@@ -1,4 +1,4 @@
-"""Why?: the part that decides is found, and nothing is blamed without proof (SPEC 25)."""
+"""Why?: the part that decides is found, and nothing is blamed without proof."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import orjson
 import pytest
 
 from dexora.server.engines import why
-from dexora.server.engines.decisions import Reference, contradicts
+from dexora.server.engines.decisions import Reference, contradicts, same_answer
 from dexora.server.engines.llm_client import ChatError, GroqClient
 from dexora.server.engines.why import Call, Decision, NotReplayable
 
@@ -267,7 +267,7 @@ class TestUnsteadyModels:
         seeds = 200
         results = [await self.explained(noise, seed) for seed in range(seeds)]
         innocent = sum(bool(blamed - {MEMORY}) for _, blamed in results)
-        assert innocent <= 0.03 * seeds  # the rule before SPEC 27: 6%, 19% and 50%
+        assert innocent <= 0.03 * seeds  # the older rule: 6%, 19% and 50%
         assert sum(MEMORY in blamed for _, blamed in results) >= found * seeds
         for result, blamed in results:
             assert result["status"] in ("ok", "not_sure", "not_reproduced")
@@ -494,3 +494,48 @@ class TestChat:
         with pytest.raises(ChatError, match=text) as exc:
             await self.client(monkeypatch, response).chat("m", [], [], {})
         assert exc.value.fatal
+
+
+@pytest.mark.parametrize(
+    "a, b, same",
+    [
+        ("Bowie", "It was David Bowie.", True),
+        ("the Kansas City Chiefs", "Kansas City Chiefs", True),
+        ("Kansas City Chiefs", "Kansas City Royals", False),
+        ("17 months", "The battery warranty lasts 17 months.", True),
+        ("17 months", "The battery warranty lasts 12 months.", False),
+        ("Beyoncé", "Beyonce Knowles", True),
+        ("refundable", "not refundable", False),
+        ("yes", "no", False),
+        ("Paris", "", False),
+        ("The", "A", False),  # nothing is named
+        (" ".join(f"w{n}" for n in range(20)), "w1", False),  # too long to be decided here
+    ],
+)
+def test_same_answer_in_other_words(a, b, same) -> None:
+    assert same_answer(a, b) is same_answer(b, a) is same
+
+
+async def test_a_reworded_answer_is_not_a_change(model) -> None:
+    """Only the document with the answer is blamed, though every removal changes the wording."""
+    source, others = "The band was led by David Bowie.", ["Queen sang.", "Rain fell.", "Cats sit."]
+    documents = [others[0], source, *others[1:]]
+    prompt = "\n".join(["Context:", *documents, "Question: Who led the band?"])
+
+    def decide(text, _):
+        if source not in text:
+            return {"content": "Freddie Mercury"}
+        return {"content": "David Bowie" if all(o in text for o in others) else "It was Bowie."}
+
+    model(decide)
+    result = await why.explain(
+        Call(
+            "m",
+            [{"role": "user", "content": prompt}],
+            Decision("David Bowie"),
+            params={"temperature": 0},
+            documents=[{"content": d} for d in documents],
+        )
+    )
+    changed = [p["text"] for p in result["parts"] if p["changed"] and p["kind"] == "retrieved"]
+    assert changed == [source]

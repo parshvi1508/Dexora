@@ -1,4 +1,4 @@
-"""What the SDK records of a model call must be enough to repeat it (SPEC 25)."""
+"""What the SDK records of a model call must be enough to repeat it."""
 
 from __future__ import annotations
 

@@ -1,12 +1,14 @@
 import * as api from './api.js';
 import { confirmDialog, toast } from './components.js';
 import { byId, codeBlock, errorState, h, loadingState, str, timeEl } from './dom.js';
+import { useKey } from './record.js';
 import { stillHere } from './router.js';
 
-const SCOPES = { ingest: 'App: sends runs, reads nothing', admin: 'Person: reads and manages everything in the team' };
+const SCOPES = { ingest: 'App: sends runs, reads nothing', admin: 'Person: for you and your coding agent, with your rights' };
 
 /** `created` is a key made just now. It is shown once and kept nowhere. */
 export async function loadKeys(created = null) {
+  if (created?.scope === 'ingest') useKey(str(created.key));
   const box = byId('keys-content');
   if (!box) return;
   const active = stillHere();
@@ -22,7 +24,7 @@ export async function loadKeys(created = null) {
 
 function newKey(created) {
   return h('div', { class: 'notice', role: 'status' },
-    h('p', {}, `Key for ${str(created.name)}, team ${str(created.tenant_id)}. Copy it now: it is not shown again.`),
+    h('p', {}, `Key for ${str(created.name)}, team ${str(created.tenant_id)}. Copy it now: it is not shown again.${created.scope === 'ingest' ? ' The code below has it filled in.' : ''}`),
     codeBlock(str(created.key)));
 }
 

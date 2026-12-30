@@ -1,4 +1,4 @@
-"""Saved decisions that must stay right (SPEC 26)."""
+"""Saved decisions that must stay right."""
 
 from __future__ import annotations
 

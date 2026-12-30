@@ -130,7 +130,7 @@ async def test_create_api_key_stores_hash_only() -> None:
     raw = await create_api_key(db, "ingest", "ci")
     assert raw.startswith("dxr_")
     _, args = db.executed[0]
-    assert args == (hash_api_key(raw), "ingest", "ci", "default")
+    assert args == (hash_api_key(raw), "ingest", "ci", "default", None)
     assert raw not in args
 
 

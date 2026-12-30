@@ -1,4 +1,4 @@
-"""`dexora mcp`: lets a coding agent debug another agent through Dexora's REST API (SPEC 25).
+"""`dexora mcp`: lets a coding agent debug another agent through Dexora's REST API.
 
 Reads DEXORA_ENDPOINT and DEXORA_ADMIN_KEY from the environment. Speaks MCP over stdio, so nothing
 here may print to stdout.

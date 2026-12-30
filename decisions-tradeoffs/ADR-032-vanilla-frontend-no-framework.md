@@ -1,7 +1,7 @@
 # ADR-032: Vanilla HTML/JS Frontend for MVP Dashboard
 
 ## Context
-SPEC 11 suggested React + Vite + Tailwind. But the user wants a minimal functioning frontend to connect to the backend, with plans to redesign later. Framework setup adds build tooling overhead before first pixel.
+The first plan suggested React + Vite + Tailwind. But the user wants a minimal functioning frontend to connect to the backend, with plans to redesign later. Framework setup adds build tooling overhead before first pixel.
 
 ## Decision
 Vanilla HTML + CSS + JavaScript for MVP dashboard. No build step. Single `index.html` served by FastAPI's `StaticFiles` mount. Upgrade to React when redesign happens.
@@ -23,5 +23,3 @@ Vanilla HTML + CSS + JavaScript for MVP dashboard. No build step. Single `index.
 | Bundling | None (ES modules) | Webpack/Vite | Modern browsers support ES modules natively |
 
 ## Related
-- SPEC 11: Frontend Engineer
-- SPEC 14: Attribution Visualization
