@@ -268,7 +268,7 @@ Set these in `.env`, then run `docker compose up -d` again. [.env.example](https
 | `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | required | Passwords for the bundled database and cache |
 | `DEXORA_ADMIN_KEY` | required | Opens the UI. Starts with `dxr_` |
 | `XAI_LLM_API_URL` | Groq | Where **Why?** repeats calls. Must serve your agent's models |
-| `XAI_LLM_API_KEY` | empty | Its key |
+| `XAI_LLM_API_KEY` | `JUDGE_API_KEY` if both URLs have the same host | Its key |
 | `AUTO_ATTRIBUTION_ENABLED` | `false` | Explain failed and some other runs without a click |
 | `DRIFT_MIN_SAMPLES` | `20` | Runs a drift baseline needs |
 | `JUDGE_ENABLED` | `false` | Check answers. Sends their text to `JUDGE_API_URL` |

@@ -31,3 +31,12 @@ class TestSettings:
     def test_debug_default_false(self) -> None:
         s = Settings(database_url="postgresql://x:x@localhost/x", redis_url="redis://localhost")
         assert s.debug is False
+
+    def test_why_uses_the_judge_key_only_at_the_same_provider(self) -> None:
+        judge = {"judge_api_key": "j", "judge_api_url": "https://a.example/v1", "_env_file": None}
+        same = Settings(xai_llm_api_url="https://a.example/other", xai_llm_api_key="", **judge)
+        assert same.xai_llm_api_key == "j"
+        other = Settings(xai_llm_api_url="https://b.example/v1", xai_llm_api_key="", **judge)
+        assert other.xai_llm_api_key == ""
+        own = Settings(xai_llm_api_url="https://a.example/v1", xai_llm_api_key="x", **judge)
+        assert own.xai_llm_api_key == "x"
