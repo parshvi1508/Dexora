@@ -4,16 +4,16 @@ Two things are measured: whether **Why?** names the real cause, and whether **Ch
 
 ## Why?
 
-**No result for the current engine yet.** Its rules for blaming a part changed with ADR-071. The gate passed on 30 December 2026 with the engine before that, and before **Why?** compared arguments and combinations: all 30 cases, `gpt-oss:20b` run with Ollama on a Kaggle GPU (two T4), 7 minutes.
+**No result for the current engine yet.** The numbers below are from commit `fd0c8f7`, before ADR-071 changed when a part is blamed. 30 December 2026, `gpt-oss:20b` with Ollama on two Kaggle T4 GPUs, all 30 cases, 11 minutes.
 
 | Cases | Why? | Plain text overlap |
 |---|---|---|
 | Customer memory (10) | 100% | 10% |
-| Rule (10) | 90% | 60% |
+| Rule (10) | 85% | 60% |
 | Document (10) | 100% | 100% |
-| **All (30)** | **97%** | **57%** |
+| **All (30)** | **95%** | **57%** |
 
-- The score only asks whether the planted part came first. In 7 of the 30 cases **Why?** also blamed other parts. In two of those (rules) they tied with the planted one. In three (documents) an unrelated document was among them.
+- The score only asks whether the planted part came first. A case where other parts share first place counts less.
 - On documents, plain text overlap does just as well, because the answer repeats the words of its source.
 - This is one run with one model. An earlier run with `qwen/qwen3.8-27b` stopped at a rate limit after 6 cases: 5 could be scored, and both methods got 4 of them.
 
@@ -33,22 +33,24 @@ It sends the made-up calls to `XAI_LLM_API_URL`, about 20 to 30 per case with a 
 
 **No result for the current engine yet.** Do not quote the run below for it.
 
-Older engine (commit `819bdeb`, before **Why?** compared combinations and before ADR-071), 30 December 2026, `gpt-oss:20b` with Ollama on Kaggle. 99 of 100 questions ran, 33 answers did not match the expected one, 66 were scored:
+Commit `fd0c8f7`, before ADR-071, 30 December 2026, `gpt-oss:20b` with Ollama on two Kaggle T4 GPUs, 94 minutes. All 200 questions ran, 64 answers did not match the expected one, 136 were scored:
 
 | A marked paragraph comes first | Why? | Plain text overlap | Chance |
 |---|---|---|---|
-| All scored answers (66) | 69% | **83%** | 20% |
-| Only where **Why?** blamed a paragraph (53) | 85% | 84% | 20% |
+| All scored answers (136) | 70% | **81%** | 20% |
+| Only where **Why?** blamed a paragraph (110) | 86% | 83% | 20% |
 
-- **Plain text overlap won.** On short answers copied from a paragraph, matching words is as good or better, and needs no model calls.
-- In 13 of the 66, **Why?** blamed no paragraph. Two causes are possible, and this run cannot tell them apart: the model knew the answer anyway, or several paragraphs each sufficed.
-- Of all paragraphs **Why?** blamed, only 41% were marked.
+- **Plain text overlap won**, by 11 points (95% interval 3 to 20). A short answer copied from a paragraph is easy to find by its words, and that needs no model calls.
+- In 26 of the 136, **Why?** blamed no paragraph. Either the model knew the answer anyway, or several paragraphs each sufficed. This run cannot tell them apart, so the benchmark now asks each question without any paragraph too.
+- Of all paragraphs **Why?** blamed, 49% were marked. One reason: an answer in other words, such as "Bowie" for "David Bowie", counted as a changed answer. That is fixed since.
 
 `hotpot.py` uses [HotpotQA](https://hotpotqa.github.io) (distractor setting, validation split). Each question comes with 10 Wikipedia paragraphs, and annotators marked the 2 that hold the answer. The model answers from the paragraphs, and the paragraph **Why?** puts first should be a marked one. If several share first place, the score is the share of marked ones among them. When paragraphs decide only together, they share first place (`only_together` counts these cases).
 
 - **`why_top_is_marked`**: over all answers that were right. A decision that does not repeat, the answer "not sure", or no blamed paragraph counts as a miss.
 - **`text_overlap_top_is_marked`**: the same for the paragraph that shares most words with the answer.
 - **`chance`**: 0.2, a paragraph picked at random.
+- **`needs_paragraphs`**: the same scores for the questions that the model gets wrong without any paragraph. Only there must one of them be the cause.
+- **`answer_changes_without_blamed`** and **`answer_changes_without_overlap_pick`**: new runs without the paragraphs that **Why?** blamed, or without the one that text overlap picks. How often does the answer change? This asks for a cause, while the marks only say where the answer stands.
 
 A model may know an answer without the paragraphs. Then none of them is the cause, and blaming none is right, although it counts as a miss here. The first score is therefore a lower bound.
 
@@ -58,7 +60,7 @@ python -m evals.hotpot --model openai/gpt-oss-20b --cases 50 --out hotpot.json
 
 The easiest way is [notebooks/kaggle_why_benchmarks.ipynb](../notebooks/kaggle_why_benchmarks.ipynb): it runs both benchmarks on a free Kaggle GPU.
 
-One case takes about 20 to 40 calls to `XAI_LLM_API_URL`. The questions are read from huggingface.co and not stored here. Run it again to continue after a stop. The questions are a fixed random sample, so nobody can pick the good ones.
+One case takes about 30 to 50 calls to `XAI_LLM_API_URL`. The questions are read from huggingface.co and not stored here. Run it again to continue after a stop. The questions are a fixed random sample, so nobody can pick the good ones. The 600 or so questions that were used while the engine was built are left out. `--shard 0/2` and `--shard 1/2` split a run over two GPUs.
 
 # Detector evaluation
 
