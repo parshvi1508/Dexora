@@ -42,7 +42,7 @@ Commit `fd0c8f7`, before ADR-071, 30 December 2026, `gpt-oss:20b` with Ollama on
 
 - **Plain text overlap won**, by 11 points (95% interval 3 to 20). A short answer copied from a paragraph is easy to find by its words, and that needs no model calls.
 - In 26 of the 136, **Why?** blamed no paragraph. Either the model knew the answer anyway, or several paragraphs each sufficed. This run cannot tell them apart, so the benchmark now asks each question without any paragraph too.
-- Of all paragraphs **Why?** blamed, 49% were marked. One reason: an answer in other words, such as "Bowie" for "David Bowie", counted as a changed answer. That is fixed since.
+- Of all paragraphs **Why?** blamed, 49% were marked. A likely reason, not yet confirmed: an answer in other words, such as "Bowie" for "David Bowie", counted as a changed answer. The engine no longer does that.
 
 `hotpot.py` uses [HotpotQA](https://hotpotqa.github.io) (distractor setting, validation split). Each question comes with 10 Wikipedia paragraphs, and annotators marked the 2 that hold the answer. The model answers from the paragraphs, and the paragraph **Why?** puts first should be a marked one. If several share first place, the score is the share of marked ones among them. When paragraphs decide only together, they share first place (`only_together` counts these cases).
 
