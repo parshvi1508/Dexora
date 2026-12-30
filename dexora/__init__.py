@@ -2,6 +2,6 @@
 
 from dexora.sdk import DexoraClient, get_client, init, log_rag, trace
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = ["DexoraClient", "__version__", "get_client", "init", "log_rag", "trace"]
