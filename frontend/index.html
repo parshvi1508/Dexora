@@ -11,9 +11,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/theme.css?v=8">
-  <link rel="stylesheet" href="css/components.css?v=8">
-  <link rel="stylesheet" href="css/views.css?v=8">
+  <link rel="stylesheet" href="css/theme.css?v=9">
+  <link rel="stylesheet" href="css/components.css?v=9">
+  <link rel="stylesheet" href="css/views.css?v=9">
 </head>
 <body class="locked">
   <div id="app">
@@ -46,15 +46,20 @@
     <!-- Key entry -->
     <section id="key-screen" aria-labelledby="key-title">
       <div class="key-card glass-panel">
-        <h1 id="key-title">See why your AI agent did that</h1>
-        <p class="key-hint">Dexora repeats a decision of your agent without one part of its prompt at a time, and shows which part caused it.</p>
+        <h1 id="key-title">Your AI agent did the wrong thing. Find the line that caused it.</h1>
+        <p class="key-hint">For people who build agents that call tools. A trace shows what the agent did. Dexora shows why, by asking the model again without one part of the prompt at a time.</p>
+        <ol class="key-steps">
+          <li><strong>Record.</strong> Add a few lines to your agent, or import from Langfuse.</li>
+          <li><strong>Ask Why?</strong> Pick the wrong step. You see the rule, memory or document behind it.</li>
+          <li><strong>Keep it fixed.</strong> Save the right decision as a test and run it before each release.</li>
+        </ol>
         <p id="key-message" class="notice notice-warning hidden" role="alert"></p>
         <div id="demo-entry" class="key-entry hidden">
-          <button id="btn-demo-start" class="btn btn-primary" type="button">See the demo</button>
-          <p class="key-hint">A support agent emails a customer who asked for a call. Find out why. A real run on a real model. No account needed. Your copy is deleted after a day.</p>
+          <button id="btn-demo-start" class="btn btn-primary" type="button">Start here: find a real mistake</button>
+          <p class="key-hint">A customer asked for a call. The support agent sent an email. See which line made it do that. A recorded run of a real model, no account needed. Your copy is deleted after a day.</p>
         </div>
-        <a id="github-entry" class="btn btn-secondary hidden" href="/api/v1/auth/github">Sign in with GitHub</a>
-        <p id="github-hint" class="key-hint hidden">For your own agent. You get a private workspace. Dexora asks GitHub only for your public profile.</p>
+        <a id="github-entry" class="btn btn-secondary hidden" href="/api/v1/auth/github">Use it on my own agent (GitHub sign-in)</a>
+        <p id="github-hint" class="key-hint hidden">You get a private workspace. Dexora asks GitHub only for your public profile.</p>
         <details id="key-entry">
           <summary>Use an admin key</summary>
           <form id="key-form">

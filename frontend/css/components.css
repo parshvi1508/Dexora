@@ -687,6 +687,7 @@ body.locked #footer { display: none; }
 .key-card .btn { justify-content: center; }
 .key-card .notice { margin-bottom: 0; }
 .key-hint { font-size: 0.8rem; color: var(--text-secondary); }
+.key-steps { margin-left: 1.1rem; display: flex; flex-direction: column; gap: 0.4rem; font-size: 0.85rem; }
 
 pre {
   overflow-x: auto;

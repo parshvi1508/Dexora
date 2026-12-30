@@ -4,6 +4,8 @@ Dexora shows why an AI agent chose a tool or an answer.
 
 Use it on a server you run, or on a hosted copy where you sign in with GitHub. The SDK records every step of your agent, or you import runs from Langfuse. On a step where a model decided, ask **Why?** Dexora then repeats that call without one part of the prompt at a time, and shows which part changed the decision: another tool, or another argument for the same tool. When two parts say the same and hide each other, it finds them together.
 
+It is for people who build agents that call tools, when a wrong call costs something: a refund, an email, a deleted record. If your program only answers questions from documents, a normal trace viewer is usually enough.
+
 Example: a support agent sends an email to a customer who asked for a phone call. Dexora repeats the call without the memory "User prefers email". The agent now calls. That memory was the cause.
 
 | Page | What it answers |
@@ -266,7 +268,11 @@ pip install "dexora[mcp]"
 }
 ```
 
-The agent can list runs, read their steps, ask why, repeat a step without some parts, compare with a smaller model, read drift and check an answer. The admin key lets it read everything recorded in that tenant, and recorded text can contain instructions written by others.
+Then ask your coding agent, in the repository of the agent you want to fix:
+
+> Look at the last run of my agent in Dexora. It chose the wrong tool. Find out why, fix the prompt, and prove the fix with a test.
+
+It has a tool for each step: `list_runs`, `get_run`, `why`, `what_if`, `save_test` and `run_tests`, which can try a new system prompt before you ship it. It can also compare with a smaller model, read drift and check an answer. The admin key lets it read everything recorded in that tenant, and recorded text can contain instructions written by others.
 
 ## Work together
 

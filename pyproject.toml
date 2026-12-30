@@ -95,6 +95,7 @@ ignore = ["N818"]
 "tests/**" = ["E501"]
 "tests/conftest.py" = ["E402", "E501"]
 "evals/causes.py" = ["E501"]
+"evals/kaggle_run.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.11"
