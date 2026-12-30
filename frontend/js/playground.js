@@ -69,12 +69,12 @@ function page(options, active) {
   const button = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Run it');
   const keyBox = h('div', {});
   const remember = () => { kept = Object.fromEntries(Object.entries(fields).map(([name, f]) => [name, f.input.value])); };
-  const askKey = (reason) => keyBox.replaceChildren(h('section', { class: 'attr-panel' },
+  const askKey = (reason) => { keyBox.replaceChildren(h('section', { class: 'attr-panel' },
     h('h2', {}, own ? 'Your model key' : 'Use your own model key'),
     reason && h('p', {}, reason),
     h('p', {}, 'No key yet? Groq gives one for free, without a card: ', h('a', { href: 'https://console.groq.com/keys', rel: 'noopener', target: '_blank' }, 'make a key'), ', copy it and paste it here.'),
     api.getWorkspace()?.kind === 'guest' && h('p', { class: 'why-meta' }, 'It is stored encrypted, and deleted with this demo workspace after a day.'),
-    modelKeyForm(async () => { remember(); await api.loadSession(); if (active()) loadPlayground(); })));
+    modelKeyForm(async () => { remember(); await api.loadSession(); if (active()) loadPlayground(); }))); };
   if (!options.ready) askKey('The free runs of this server are used up for today.');
 
   const form = h('form', {
@@ -93,7 +93,7 @@ function page(options, active) {
       } catch (err) {
         if (!active()) return;
         error.textContent = err.message;
-        if (err.code === 'NEEDS_KEY' || err.code === 'TOO_LONG') askKey();
+        if (err.code === 'NEEDS_KEY' || err.code === 'TOO_LONG') { askKey(err.message); keyBox.scrollIntoView({ block: 'center' }); error.textContent = ''; }
       } finally {
         button.disabled = false;
         button.textContent = 'Run it';
@@ -107,7 +107,7 @@ function page(options, active) {
       : 'Runs on the model endpoint of this server.'),
   h('div', { class: 'try-actions' }, button,
     h('button', { class: 'btn btn-ghost', type: 'button', onClick: () => { for (const f of Object.values(fields)) f.input.value = ''; system.input.focus(); } }, 'Clear the example'),
-    options.paid_by !== 'server' && h('button', { class: 'btn btn-ghost', type: 'button', onClick: () => askKey() }, own ? 'Change the key' : 'Use my own model key')),
+    options.paid_by !== 'server' && h('button', { class: 'btn btn-ghost', type: 'button', onClick: () => { askKey(); keyBox.scrollIntoView({ block: 'center' }); } }, own ? 'Change the key' : 'Use my own model key')),
   error);
   return [keyBox, form];
 }

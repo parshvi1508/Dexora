@@ -34,7 +34,7 @@ Render runs the server, which is the API and the web page together. Neon stores 
    2. In Render, open the service, then **Environment**, and set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`.
    3. Anyone with a GitHub account can now make a workspace. Each one uses its own model key, never yours.
 
-   The demo spends your `XAI_LLM_API_KEY`, at most `DEMO_CALLS_PER_DAY` calls a day. Once a day the server runs the demo agent, explains it, and keeps the result. Visitors see that recording, so the demo also works when the model is out of quota. A new server starts with a recording that ships with Dexora, made with the same open model on another machine. The log says `demo recorded` when it has its own. Set the limit to `0` to hide the button.
+   The demo spends your `XAI_LLM_API_KEY`, at most `DEMO_CALLS_PER_DAY` calls a day for each model. On Groq it uses three models, because the free plan counts each one apart. Once a day the server runs the demo agent, explains it, and keeps the result. Visitors see that recording, so the demo also works when the model is out of quota. A new server starts with a recording that ships with Dexora, made with the same open model on another machine. The log says `demo recorded` when it has its own. Set the limit to `0` to hide the button.
 
    If your service existed before these settings, Render does not ask for the new values. Add the two GitHub values and check that `SECRET_KEY` and `DEMO_CALLS_PER_DAY` are there.
 5. **Check.** Open `https://YOUR-SERVICE.onrender.com` and enter the admin key. Then create an ingest key, as shown under [Check it](#check-it).

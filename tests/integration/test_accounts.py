@@ -238,7 +238,7 @@ async def test_the_recorded_demo_works_without_the_model(
             raise ChatError("The model endpoint is rate limited", fatal=True, wait=900)
 
     monkeypatch.setattr(why, "_llm", Off())
-    monkeypatch.setattr(accounts, "_demo_refused_until", 0.0)
+    monkeypatch.setattr(accounts, "_demo_refused_until", {})
     assert not await demo.record(db)  # the old recording stays
     visitors = [browser() for _ in range(20)]
     assert (await visitors[0].get("/api/v1/auth/session")).json()["demo"] is True
@@ -292,12 +292,21 @@ async def test_the_demo_knows_when_the_provider_refuses(app, server, monkeypatch
     async def refuse(*_: object) -> dict:
         raise ChatError("rate limited", fatal=True, wait=900)
 
-    monkeypatch.setattr(accounts, "_demo_refused_until", 0.0)
+    monkeypatch.setattr(accounts, "_demo_refused_until", {})
     monkeypatch.setattr(server, "chat", refuse)
     client = accounts.DemoClient(server, app.state.db, "guest-" + "b" * 24)
     assert await accounts.demo_calls_left(app.state.db, "guest-x") > 0
+    with pytest.raises(ChatError, match="does not run on"):
+        await client.chat("the-expensive-one", [], [], {})
+    first, *others = accounts.demo_models()
     with pytest.raises(ChatError):
-        await client.chat("m", [], [], {})
+        await client.chat(first, [], [], {})
+    assert await accounts.demo_calls_left(app.state.db, "guest-x", first) == 0
+    # The next visitor gets another model, until all of them refuse.
+    assert await accounts.demo_model(app.state.db, "guest-x") == others[0]
+    for model in others:
+        with pytest.raises(ChatError):
+            await client.chat(model, [], [], {})
     assert await accounts.demo_calls_left(app.state.db, "guest-x") == 0
 
 
@@ -352,6 +361,7 @@ async def test_a_demo_run_cannot_be_rewritten(
 
 async def test_the_demo_stops_at_its_daily_limit(app, browser, server, monkeypatch) -> None:
     monkeypatch.setattr(settings, "demo_calls_per_day", 21)
+    monkeypatch.setattr(accounts, "FREE_GROQ_MODELS", ())  # one model
     visitor = browser()
     span = (await visitor.post("/api/v1/demo?live=true")).json()["span_id"]
     resp = await browser().post("/api/v1/demo?live=true")  # 20 left
@@ -361,7 +371,8 @@ async def test_the_demo_stops_at_its_daily_limit(app, browser, server, monkeypat
     calls = server.calls
     client = accounts.DemoClient(server, app.state.db, "guest-" + "a" * 24)
     results = await asyncio.gather(
-        *(client.chat("m", [], [], {}) for _ in range(40)), return_exceptions=True
+        *(client.chat(settings.xai_llm_model, [], [], {}) for _ in range(40)),
+        return_exceptions=True,
     )
     assert sum(isinstance(r, dict) for r in results) == 19  # exact, also under a rush
     assert server.calls - calls == 19

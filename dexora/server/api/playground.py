@@ -14,6 +14,7 @@ from dexora.server.accounts import (
     FREE_CHARS,
     INGEST_FULL,
     demo_calls_left,
+    demo_model,
     ingest_fits,
     payer,
 )
@@ -73,7 +74,7 @@ async def options(request: Request, ctx: AuthContext = Depends(require_admin)) -
         return {"paid_by": kind, "ready": True, "model": settings.xai_llm_model}
     left = await demo_calls_left(db, ctx.tenant_id) if settings.demo_calls_per_day else 0
     ready = left >= NEEDED_CALLS and why._llm.configured
-    return {"paid_by": "demo", "ready": ready, "model": settings.xai_llm_model}
+    return {"paid_by": "demo", "ready": ready, "model": await demo_model(db, ctx.tenant_id)}
 
 
 @router.post("/playground", status_code=201, response_model=None)
@@ -92,8 +93,9 @@ async def run_prompt(
         if len(payload.model_dump_json()) > FREE_CHARS:
             return error_response(422, "TOO_LONG", TOO_LONG)
         if await demo_calls_left(db, ctx.tenant_id) < NEEDED_CALLS:
-            return error_response(402, "NEEDS_KEY", f"{DEMO_USED_UP} {NEEDS_KEY}")
-        model, params = settings.xai_llm_model, {**params, "max_tokens": FREE_TOKENS}
+            return error_response(402, "NEEDS_KEY", DEMO_USED_UP)
+        model = await demo_model(db, ctx.tenant_id)
+        params = {**params, "max_tokens": FREE_TOKENS}
     if not await ingest_fits(db, ctx.tenant_id, len(payload.model_dump_json())):
         return error_response(429, "WORKSPACE_FULL", INGEST_FULL)
 

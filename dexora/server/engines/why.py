@@ -806,7 +806,7 @@ async def preview(db: DatabasePool, span_id: uuid.UUID, blob: BlobStore | None =
     if who.kind == "nobody" or who.kind == "server" and not _llm.configured:
         result |= {"possible": False, "reason": who.reason or "No model endpoint is configured."}
     if who.kind == "demo":
-        left = await accounts.demo_calls_left(db, call.tenant_id)
+        left = await accounts.demo_calls_left(db, call.tenant_id, call.model)
         result["demo_calls_left"] = left
         if left < cost["calls_min"]:
             result |= {"possible": False, "reason": accounts.DEMO_USED_UP}

@@ -28,6 +28,7 @@ from dexora.server.accounts import (
     delete_old_guests,
     delete_workspace,
     demo_calls_left,
+    demo_model,
     judge_key,
     new_guest,
     save_model_key,
@@ -291,7 +292,8 @@ async def run_demo(
         return error_response(429, "DEMO_USED_UP", DEMO_USED_UP)
     else:
         try:
-            run = await run_agent(DemoClient(why._llm, db, tenant_id))
+            model = await demo_model(db, tenant_id)
+            run = await run_agent(DemoClient(why._llm, db, tenant_id), model)
         except ChatError as exc:
             return error_response(502, "DEMO_FAILED", f"The model did not answer: {exc}")
     payload = TraceIngest(**run)
@@ -322,9 +324,10 @@ async def run_demo(
 @soft_endpoint
 async def demo_usage(request: Request, ctx: AuthContext = Depends(require_admin)) -> dict:
     used = await request.app.state.db.fetchval(
-        "SELECT amount FROM daily_usage WHERE day=current_date AND kind=$1 AND tenant_id=$2",
-        DEMO_CALLS,
+        """SELECT sum(amount)::int FROM daily_usage
+           WHERE day=current_date AND tenant_id=$1 AND starts_with(kind, $2)""",
         EVERYONE,
+        DEMO_CALLS,
     )
     left = await demo_calls_left(request.app.state.db, ctx.tenant_id)
     return {"calls_left": left, **({"used_by_all": used or 0} if ctx.is_operator else {})}

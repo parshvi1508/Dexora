@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from dexora.server import accounts
 from dexora.server.api import account
 from dexora.server.core.config import settings
 from dexora.server.engines import why
@@ -67,7 +68,7 @@ async def test_a_stranger_cannot_spend_much_of_the_servers_key(browser, server) 
     server.chat = watch
     await visitor.post("/api/v1/playground", json={**PROMPT, "model": "the-expensive-one"})
     await visitor.post("/api/v1/attribution/try-system", json={"span_id": span, "system": "Hi"})
-    assert "the-expensive-one" not in {model for model, _ in seen}
+    assert {model for model, _ in seen} <= set(accounts.demo_models())
     assert {limit for _, limit in seen} == {1000}
 
 

@@ -27,6 +27,8 @@ REPLAY_CALLS = "replay_calls"
 INGEST_BYTES = "ingest_bytes"
 GUESTS = "guests"
 FREE_CHARS = 3000  # of a prompt that a visitor wrote, when the server pays for it
+# Groq's free plan counts requests for each model, so visitors are spread over these.
+FREE_GROQ_MODELS = ("openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b")
 GUESTS_PER_DAY = 2000  # each holds one small run, for a day
 
 # A fixed list: with a free address, a stranger could make this server call internal hosts.
@@ -138,7 +140,17 @@ async def spend(db: DatabasePool, tenant_id: str, kind: str, amount: int, limit:
 
 
 # The provider can refuse before our own count is used up, because the key is also used elsewhere.
-_demo_refused_until = 0.0
+_demo_refused_until: dict[str, float] = {}
+
+
+def demo_models() -> list[str]:
+    """The models that the demo may use, the server's own first."""
+    on_groq = urlsplit(settings.xai_llm_api_url).hostname == "api.groq.com"
+    return list(dict.fromkeys([settings.xai_llm_model, *(FREE_GROQ_MODELS if on_groq else ())]))
+
+
+def _of_model(model: str) -> str:
+    return f"{DEMO_CALLS}:{model}"
 
 
 async def calls_left(db: DatabasePool, tenant_id: str) -> int | None:
@@ -153,23 +165,37 @@ async def calls_left(db: DatabasePool, tenant_id: str) -> int | None:
     return max(0, settings.workspace_calls_per_day - (used or 0))
 
 
-async def demo_calls_left(db: DatabasePool, tenant_id: str) -> int:
-    if time.monotonic() < _demo_refused_until:
-        return 0
+async def demo_budget(db: DatabasePool, tenant_id: str) -> dict[str, int]:
+    """For each model of the demo, the calls that a workspace may still make today."""
     rows = await db.fetch(
-        """SELECT tenant_id, amount FROM daily_usage
-           WHERE day=current_date AND kind=$1 AND tenant_id=ANY($2::text[])""",
+        """SELECT kind, amount FROM daily_usage WHERE day=current_date
+           AND (tenant_id=$1 AND kind=$2 OR tenant_id=$3 AND kind=ANY($4::text[]))""",
+        tenant_id,
         DEMO_CALLS,
-        [EVERYONE, tenant_id],
+        EVERYONE,
+        [_of_model(m) for m in demo_models()],
     )
-    used = {r["tenant_id"]: r["amount"] for r in rows}
-    return max(
-        0,
-        min(
-            settings.demo_calls_per_day - used.get(EVERYONE, 0),
-            settings.demo_calls_per_workspace - used.get(tenant_id, 0),
-        ),
-    )
+    used = {r["kind"]: r["amount"] for r in rows}
+    own = settings.demo_calls_per_workspace - used.get(DEMO_CALLS, 0)
+    now = time.monotonic()
+    return {
+        m: 0
+        if now < _demo_refused_until.get(m, 0)
+        else max(0, min(own, settings.demo_calls_per_day - used.get(_of_model(m), 0)))
+        for m in demo_models()
+    }
+
+
+async def demo_calls_left(db: DatabasePool, tenant_id: str, model: str | None = None) -> int:
+    """Calls left on this model, or on the one that has most."""
+    budget = await demo_budget(db, tenant_id)
+    return budget.get(model, 0) if model else max(budget.values())
+
+
+async def demo_model(db: DatabasePool, tenant_id: str) -> str:
+    """The model with most calls left. The first one of them, so that the server's own is usual."""
+    budget = await demo_budget(db, tenant_id)
+    return max(budget, key=lambda m: budget[m])
 
 
 async def ingest_fits(db: DatabasePool, tenant_id: str, size: int) -> bool:
@@ -183,7 +209,7 @@ CALLS_USED_UP = (
     "Try again tomorrow (UTC), or raise WORKSPACE_CALLS_PER_DAY on your own server."
 )
 DEMO_USED_UP = (
-    "Today's free demo calls are used up. Sign in and add your own model key, "
+    "Today's free model calls are used up. Use your own model key on the page Try a prompt, "
     "or come back tomorrow (UTC)."
 )
 
@@ -295,21 +321,21 @@ class DemoClient(CappedClient):
     """The server's own client, for as long as today's demo calls last."""
 
     def __init__(self, inner: Any, db: DatabasePool, tenant_id: str) -> None:
-        limits = [
-            (tenant_id, settings.demo_calls_per_workspace),
-            (EVERYONE, settings.demo_calls_per_day),
-        ]
+        limits = [(tenant_id, settings.demo_calls_per_workspace)]
         super().__init__(inner, db, DEMO_CALLS, limits, DEMO_USED_UP)
 
     async def chat(
         self, model: str, messages: list[dict], tools: list[dict], params: dict
     ) -> dict:
-        global _demo_refused_until
+        if model not in demo_models():
+            raise ChatError(f"The demo does not run on {model}.", fatal=True)
+        if not await spend(self._db, EVERYONE, _of_model(model), 1, settings.demo_calls_per_day):
+            raise ChatError(self._message, fatal=True)
         try:
             return await super().chat(model, messages, tools, params)
         except ChatError as exc:
             if exc.wait:
-                _demo_refused_until = time.monotonic() + exc.wait
+                _demo_refused_until[model] = time.monotonic() + exc.wait
             raise
 
 

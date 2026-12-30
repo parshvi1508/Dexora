@@ -8,7 +8,8 @@ A new visitor could look at the demo, but using Dexora on their own agent took a
 ## Decision
 - **Try a prompt** takes a system prompt, a request and tools, asks the model once, and records it as a run. No tool is called. From there everything works as for a recorded agent.
 - **Fix it**, under the cause, repeats the step three times with a changed system prompt. What works can be saved as a test.
-- Visitors of the demo can do all of this without an account. Without their own model key the demo budget pays, on the server's model only, with at most 3,000 characters and 1,000 answer tokens.
+- Visitors of the demo can do all of this without an account. Without their own model key the demo budget pays, on models that the server chooses, with at most 3,000 characters and 1,000 answer tokens.
+- Groq's free plan counts requests for each model. On Groq, a new run goes to the one of three models that has most calls left, and its explanation stays on that model. This gives visitors about three times as many calls a day.
 - Visitors can store their own model key. It is encrypted, and deleted with their workspace after a day.
 - A guide of five steps opens the first time somebody sees the demo, and again with **Guide**.
 

@@ -17,7 +17,7 @@ from uuid import UUID, uuid4, uuid5
 import orjson
 
 from dexora.sdk.payload import tool_calls
-from dexora.server.accounts import DemoClient
+from dexora.server.accounts import DemoClient, demo_model
 from dexora.server.core.config import settings
 from dexora.server.core.db import DatabasePool
 from dexora.server.core.jsonsafe import clean_json, loads
@@ -57,12 +57,10 @@ TOOLS = [
 ]
 
 
-async def run_agent(client: Any) -> dict:
+async def run_agent(client: Any, model: str) -> dict:
     """The demo agent, once. Raises ChatError."""
     params = {"temperature": 0.0, "tool_choice": "required"}
-    return await run_once(
-        client, "demo-support-agent", settings.xai_llm_model, SYSTEM, REQUEST, TOOLS, params
-    )
+    return await run_once(client, "demo-support-agent", model, SYSTEM, REQUEST, TOOLS, params)
 
 
 async def run_once(
@@ -122,7 +120,7 @@ async def record(db: DatabasePool) -> bool:
     """Run the agent, explain it, and keep both. False, and the old run stays, without a cause."""
     client = DemoClient(why._llm, db, RECORDER)
     try:
-        trace = await run_agent(client)
+        trace = await run_agent(client, await demo_model(db, RECORDER))
         step = next(s for s in trace["spans"] if s["span_type"] == "llm_call")
         given = step["input_data"]
         call = why.Call(

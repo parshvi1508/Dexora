@@ -316,7 +316,7 @@ Set these in `.env`, then run `docker compose up -d` again. [.env.example](https
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | empty | Sign in with GitHub. See [DEPLOYMENT.md](https://github.com/parshvi1508/Dexora/blob/master/DEPLOYMENT.md) |
 | `SECRET_KEY` | empty | Encrypts the model keys that workspaces save |
 | `WORKSPACE_CALLS_PER_DAY` | `2000` | Model calls one workspace may repeat in a day. `0` means no limit |
-| `DEMO_CALLS_PER_DAY` | `0` | Model calls visitors may spend on the demo and on their own prompts. `0` hides it |
+| `DEMO_CALLS_PER_DAY` | `0` | Model calls visitors may spend on the demo and on their own prompts, for each model. On Groq, visitors are spread over three free models. `0` hides it |
 | `AUTO_ATTRIBUTION_ENABLED` | `false` | Explain failed runs, and some others, of teams that use keys. A workspace can turn on its failed runs by itself on the **Connect** page |
 | `DRIFT_MIN_SAMPLES` | `20` | Runs a drift baseline needs |
 | `JUDGE_ENABLED` | `false` | Check answers. Sends their text to `JUDGE_API_URL` |
