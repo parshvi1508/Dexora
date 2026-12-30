@@ -47,9 +47,8 @@ from dexora.server.core.auth import (
     verify_api_key,
 )
 from dexora.server.core.config import settings
-from dexora.server.core.db import DatabasePool
 from dexora.server.core.errors import error_response, soft_endpoint
-from dexora.server.demo import recorded_run, recording_exists, run_agent
+from dexora.server.demo import recorded_run, run_agent
 from dexora.server.engines import why
 from dexora.server.engines.llm_client import ChatError
 from dexora.server.models.trace import TraceIngest
@@ -72,10 +71,6 @@ def github_ready() -> bool:
 
 def live_demo_ready() -> bool:
     return settings.demo_calls_per_day > 0 and why._llm.configured
-
-
-async def demo_ready(db: DatabasePool) -> bool:
-    return live_demo_ready() or settings.demo_calls_per_day > 0 and await recording_exists(db)
 
 
 def _https(request: Request) -> bool:
@@ -113,7 +108,7 @@ async def _end_session(request: Request) -> None:
 async def session(request: Request) -> dict:
     """What the first page needs: ways in, and who is signed in. Never 401."""
     db = request.app.state.db
-    options = {"github": github_ready(), "demo": await demo_ready(db)}
+    options = {"github": github_ready(), "demo": settings.demo_calls_per_day > 0}
     raw = request.headers.get("x-api-key") or request.cookies.get(SESSION_COOKIE)
     ctx = await authenticate(db, raw) if raw else None
     if ctx is None or ctx.scope != "admin":

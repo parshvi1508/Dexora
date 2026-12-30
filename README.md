@@ -21,12 +21,12 @@ A run also shows which steps look easy enough for a smaller model, with a button
 - **Why? costs model calls.** One explanation often takes 15 to 40 calls, and sends the recorded prompt to the model provider. The page shows the number of calls, and a price when it is known, before you start. On 30 December 2026 the free Groq plan allowed 100 requests a day per model, which is about three to five explanations. `WORKSPACE_CALLS_PER_DAY` caps what one workspace can spend.
 - **It needs the same model.** The endpoint must serve the model your agent used. Dexora does not use another model in its place.
 - **It needs a decision that repeats.** If the unchanged prompt gives another result now, Dexora says so and blames nothing.
-- **It tests at most 12 parts, one at a time.** Parts that only matter together are missed, except retrieved documents, which are also removed all at once.
+- **It tests at most 12 parts.** First one at a time, then together when none decides alone. If one part decides, a second cause that only works together with another is not looked for. Tool descriptions are not tested.
 - **Accuracy is not proven.** The test methods and results so far are in [evals/README.md](https://github.com/parshvi1508/Dexora/blob/master/evals/README.md). The judge behind Checks raised many false alarms in a partial test, so use a check as a hint where to look.
 - **Checks compare with the documents, not the truth.** They run after the answer was given, and do not block it.
 - **Long text is cut.** The SDK keeps the first 32,000 characters of each document and 200 documents per retrieval.
 - **One person per workspace.** Signing in with GitHub gives you a private workspace. There are no shared workspaces or roles yet. A team can share an admin key, and everyone with it sees all runs of that team.
-- **One step at a time.** Dexora explains a single model call. It does not find a cause that sits in an earlier step.
+- **One step at a time.** Dexora explains a single model call. When the cause came from an earlier step, it says so, and you ask **Why?** there.
 
 ## Install
 
