@@ -146,10 +146,11 @@ async def why(step_id: UUID, again: bool = False) -> dict:
             "decision": details.get("decision"),
             "caused_by": [p for p in parts if p.get("changed")],
             "may_matter": [p for p in parts if p.get("unsure")],
+            "changes_only_the_wording": [p for p in parts if p.get("wording")],
             "no_effect": [
                 {k: p.get(k) for k in ("part", "label", "text")}
                 for p in parts
-                if not p.get("changed") and not p.get("unsure")
+                if not any(p.get(k) for k in ("changed", "unsure", "wording"))
             ],
             "unchanged_runs": len(details.get("controls") or []),
             "unchanged_runs_that_decided_differently": details.get("controls_changed"),

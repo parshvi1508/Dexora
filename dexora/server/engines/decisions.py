@@ -233,6 +233,11 @@ class Reference:
             return max(loss, ARGUMENT_EFFECT), True
         return loss, near < self.lowest - NOISE_MARGIN
 
+    def only_wording(self, run: Decision) -> bool:
+        """Whether a changed run makes the same calls, with other words in a longer text."""
+        changes = self.changes(run)
+        return bool(changes) and all(_reworded(c["from"], c["to"]) for c in changes)
+
     def matches(self, recorded: Decision) -> bool:
         if self.tools or recorded.tools:
             return recorded.tools == self.tools
@@ -242,6 +247,14 @@ class Reference:
             return False
         near = sum(overlap(recorded.text, r.text) for r in self.runs) / len(self.runs)
         return near >= SAME_ANSWER * self.agreement
+
+
+def _reworded(before: Any, after: Any) -> bool:
+    if not isinstance(before, str) or not isinstance(after, str):
+        return False
+    if min(len(WORDS.findall(before)), len(WORDS.findall(after))) <= SHORT_WORDS:
+        return False
+    return not contradicts(after, [before])
 
 
 def _outliers(texts: list[Decision]) -> int:

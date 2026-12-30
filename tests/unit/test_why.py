@@ -156,6 +156,37 @@ class TestArguments:
         effects = {p["text"]: p["effect"] for p in result["parts"] if p["changed"]}
         assert effects == {"Be brief.": 1.0, self.LIMIT: 0.5}
 
+    async def test_a_part_that_only_changes_the_wording_is_no_cause(self, model) -> None:
+        def decide(text: str, _: int) -> dict:
+            if self.LIMIT not in text:
+                return use("ask_human")
+            long, short = (
+                "Dear customer, we are truly sorry about it",
+                "Money comes back very soon",
+            )
+            return refund(500, short if "Be brief" in text else long)
+
+        model(decide)
+        result = await why.explain(self.call(recorded_refund(500, "Money comes back very soon")))
+        assert [
+            p["text"] for p in result["parts"] if p["changed"] and p["kind"] != "question"
+        ] == [self.LIMIT]
+        assert [p["text"] for p in result["parts"] if p.get("wording")] == ["Be brief."]
+
+    async def test_the_wording_is_the_decision_when_nothing_else_changes(self, model) -> None:
+        def decide(text: str, _: int) -> dict:
+            known = (
+                "The repair takes nine working days"
+                if self.LIMIT in text
+                else "Ask us later please, thanks"
+            )
+            return refund(500, known)
+
+        model(decide)
+        recorded = recorded_refund(500, "The repair takes nine working days")
+        result = await why.explain(self.call(recorded))
+        assert [p["text"] for p in result["parts"] if p["changed"]] == [self.LIMIT]
+
     async def test_wording_that_varies_by_itself_is_not_blamed(self, model) -> None:
         notes = ["sorry about the lamp", "here is money back", "we refund you today",
                  "a new one will come soon", "thanks for your message friend"]  # fmt: skip

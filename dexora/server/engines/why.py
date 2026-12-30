@@ -540,6 +540,8 @@ class _Trial:
             "runs": len(results),
             "example": example.summary() if example else None,
             "changes": self.reference.changes(example) if example else [],
+            "wording_only": bool(changed)
+            and all(self.reference.only_wording(r) for r, (_, c) in zip(runs, results) if c),
         }
 
     async def smallest(self, parts: list[Part], group: list[int], least: int) -> list[int]:
@@ -634,12 +636,15 @@ async def explain(call: Call) -> dict[str, Any]:
         flags.append("some_history_not_tested")
     for n, outcome in zip(tested, outcomes):
         result["parts"][n].update(outcome)
+    _set_wording_aside([result["parts"][n] for n in tested])
     if any(o["effect"] is None for o in outcomes):
         flags.append("some_runs_failed")
 
     def open_question(group: list[int]) -> bool:
         """Whether nothing in the group is blamed or suspected, so it may hide a combination."""
-        return not any(result["parts"][n].get(k) for n in group for k in ("changed", "unsure"))
+        return not any(
+            result["parts"][n].get(k) for n in group for k in ("changed", "unsure", "wording")
+        )
 
     retrieved = [n for n in tested if parts[n].kind == "retrieved"]
     context = [n for n in tested if parts[n].kind != "question"]
@@ -665,6 +670,19 @@ async def explain(call: Call) -> dict[str, Any]:
         flags.append("cause_is_an_earlier_step")
     result["influence"] = _influence(result, retrieved)
     return result
+
+
+def _set_wording_aside(parts: list[dict[str, Any]]) -> None:
+    """When a part decided what was done, one that only changed how a message reads is no cause.
+
+    Alone it stays one: where a tool sends the answer, its text is the decision."""
+    decided = any(
+        p["changed"] and not p["wording_only"] and p["kind"] != "question" for p in parts
+    )
+    for part in parts:
+        only = part.pop("wording_only")
+        part["wording"] = decided and only and part["changed"]
+        part["changed"] = part["changed"] and not part["wording"]
 
 
 async def _judge(
