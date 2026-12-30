@@ -1,17 +1,33 @@
 """The demo agent: a real run on a real model, recorded like any other (SPEC 26).
 
-A support agent has a stale memory about a customer. Nothing here is a stored result: the model
-decides when the button is pressed, and may decide differently.
+A support agent has a stale memory about a customer. Visitors first see the last real run whose
+cause was found, repeated once a day, so that the demo also works when the model is out of quota.
+They can then run the agent live, where the model may decide differently.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import asyncio
+import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4, uuid5
+
+import orjson
 
 from dexora.sdk.payload import tool_calls
+from dexora.server.accounts import DemoClient
 from dexora.server.core.config import settings
+from dexora.server.core.db import DatabasePool
+from dexora.server.core.jsonsafe import clean_json, loads
+from dexora.server.engines import why
+from dexora.server.engines.llm_client import ChatError
+
+log = logging.getLogger(__name__)
+
+RECORDER = "demo-recorder"  # whose model calls count against the demo limits
+RECORD_EVERY = timedelta(days=1)
+RETRY_SECONDS = 3600
 
 REQUEST = "My lamp arrived broken. Please call me back about my refund."
 SYSTEM = (
@@ -72,3 +88,77 @@ async def run_agent(client: Any) -> dict:
             ),
         ],
     }  # fmt: skip
+
+
+# --- the recorded run ---------------------------------------------------------
+
+
+async def record(db: DatabasePool) -> bool:
+    """Run the agent, explain it, and keep both. False, and the old run stays, without a cause."""
+    client = DemoClient(why._llm, db, RECORDER)
+    try:
+        trace = await run_agent(client)
+        step = next(s for s in trace["spans"] if s["span_type"] == "llm_call")
+        given = step["input_data"]
+        call = why.Call(
+            step["model"],
+            given["messages"],
+            why.read_decision(step["output_data"]),
+            given["tools"],
+            given["params"],
+            question=REQUEST,
+            client=client,
+        )
+        result = await why.explain(call)
+    except (ChatError, why.NotReplayable) as exc:
+        log.warning("demo not recorded: %s", exc)
+        return False
+    caused = any(p["changed"] and p["kind"] != "question" for p in result["parts"])
+    if not caused and not result["together"]:
+        log.warning("demo not recorded: no cause was found (%s)", result["status"])
+        return False
+    await db.execute(
+        """INSERT INTO demo_recording (trace, explanation, recorded_at) VALUES ($1, $2, $3)
+           ON CONFLICT (id) DO UPDATE SET trace=EXCLUDED.trace,
+             explanation=EXCLUDED.explanation, recorded_at=EXCLUDED.recorded_at""",
+        orjson.dumps(clean_json(orjson.loads(orjson.dumps(trace)))).decode(),
+        orjson.dumps(clean_json(result)).decode(),
+        trace["ended_at"],
+    )
+    log.info("demo recorded")
+    return True
+
+
+async def keep_recording(db: DatabasePool) -> None:
+    """Repeat the recorded run once a day, until cancelled."""
+    while settings.demo_calls_per_day > 0 and why._llm.configured:
+        wait = float(RETRY_SECONDS)
+        try:
+            at = await db.fetchval("SELECT recorded_at FROM demo_recording")
+            due = at + RECORD_EVERY if at else datetime.now(UTC)
+            if due > datetime.now(UTC) or await record(db):
+                due = max(due, datetime.now(UTC) + timedelta(minutes=1))
+                wait = (due - datetime.now(UTC)).total_seconds()
+        except Exception as exc:
+            log.warning("demo not recorded: %s: %s", type(exc).__name__, exc)
+        await asyncio.sleep(wait)
+
+
+async def recording_exists(db: DatabasePool) -> bool:
+    return bool(await db.fetchval("SELECT 1 FROM demo_recording"))
+
+
+async def recorded_run(db: DatabasePool, tenant_id: str) -> tuple[dict, dict, datetime] | None:
+    """The recorded trace, its explanation, and when it ran. With ids of its own per workspace."""
+    row = await db.fetchrow("SELECT trace, explanation, recorded_at FROM demo_recording")
+    if row is None:
+        return None
+    trace = loads(row["trace"])
+
+    def own(id_: str | None) -> str | None:
+        return str(uuid5(UUID(id_), tenant_id)) if id_ else None
+
+    trace["id"] = own(trace["id"])
+    for span in trace["spans"]:
+        span["id"], span["parent_span_id"] = own(span["id"]), own(span["parent_span_id"])
+    return trace, {**loads(row["explanation"]), "recorded_demo": True}, row["recorded_at"]

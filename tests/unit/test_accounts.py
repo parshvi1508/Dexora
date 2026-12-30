@@ -61,7 +61,11 @@ def test_estimate_covers_every_call_that_explain_can_make() -> None:
                 documents=documents)  # fmt: skip
     tested = len(parts_tried(parts_of(call)))
     cost = estimate(call, "https://api.groq.com/openai/v1/chat/completions")
-    assert (tested, cost["calls_min"], cost["calls_max"]) == (5, RUNS + 5, RUNS + 15 + RUNS)
+    assert (tested, cost["calls_min"], cost["calls_max"]) == (
+        5,
+        RUNS + 5,
+        RUNS + 15 + RUNS + RUNS + 9 + RUNS,
+    )
     assert 0 < cost["usd_max"] < 0.01
     assert estimate(call, "https://api.openai.com/v1/chat/completions")["usd_max"] is None
 

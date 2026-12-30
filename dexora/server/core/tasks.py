@@ -89,6 +89,8 @@ class TaskRunner:
             log.warning("task runner shutdown: force-cancelling %d timed-out tasks", len(pending))
         for t in pending:
             t.cancel()
+        # A cancelled explanation hands its job back, for which it still needs the database.
+        await asyncio.gather(*pending, return_exceptions=True)
 
 
 def retry(max_retries: int = 3, backoff: float = 1.0, on: tuple = (Exception,)) -> Callable:

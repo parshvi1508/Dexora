@@ -8,7 +8,10 @@ import json
 import pytest
 
 from dexora.sdk.core import DexoraClient, trace
+from dexora.server import why_jobs
+from dexora.server.core.config import settings
 from dexora.server.engines import why
+from dexora.server.engines.llm_client import ChatError
 
 MEMORY = "Memory: user prefers email"
 
@@ -118,13 +121,115 @@ async def test_clicking_why_again_does_not_pay_again(app, client, run, monkeypat
     assert (await client.get(url)).json()["computing"] is False
 
 
-async def test_a_team_can_only_run_a_few_explanations_at_once(app, client, run) -> None:
-    from dexora.server.api.attributions import MAX_JOBS_PER_TENANT, _job
+async def ask(client, run) -> str:
+    span = next(s for s in run["spans"] if s["span_type"] == "llm_call")
+    body = {"span_id": span["id"]}
+    assert (await client.post("/api/v1/attribution/compute", json=body)).status_code == 202
+    return span["id"]
 
-    stop = asyncio.Event()
-    for n in range(MAX_JOBS_PER_TENANT):
-        app.state.task_runner.submit(_job("default", n), stop.wait())
-    body = {"span_id": run["spans"][0]["id"]}
-    resp = await client.post("/api/v1/attribution/compute", json=body)
+
+async def test_a_team_can_only_run_a_few_explanations_at_once(app, client, run) -> None:
+    span, *others = [s["id"] for s in run["spans"]]
+    trace_id, db = run["id"], app.state.db
+    for _ in range(why_jobs.MAX_JOBS_PER_TENANT):
+        new = await db.fetchval(
+            """INSERT INTO spans (id, trace_id, tenant_id, name, span_type, started_at)
+               VALUES (gen_random_uuid(), $1, 'default', 'x', 'llm_call', now()) RETURNING id""",
+            trace_id,
+        )
+        assert await why_jobs.request(db, "default", new) == "new"
+    resp = await client.post("/api/v1/attribution/compute", json={"span_id": span})
     assert (resp.status_code, resp.json()["error"]["code"]) == (429, "TOO_MANY_EXPLANATIONS")
-    stop.set()
+    assert await why_jobs.request(db, "other", others[0]) == "new"  # other teams go on
+
+
+async def _nothing(tenant_id: str, result: dict) -> None: ...
+
+
+class Stuck(Model):
+    async def chat(self, model, messages, tools, params) -> dict:
+        await asyncio.Event().wait()
+        return {}
+
+
+async def test_an_explanation_survives_a_restart(app, client, run, monkeypatch) -> None:
+    monkeypatch.setattr(why, "_llm", Stuck())
+    span = await ask(client, run)
+    await asyncio.sleep(0.3)  # it is running now
+    url = f"/api/v1/spans/{span}/attribution"
+    await app.state.task_runner.shutdown(timeout=0.1)
+    assert (await client.get(url)).json()["error"]["detail"] == {"computing": True}
+
+    monkeypatch.setattr(why, "_llm", Model())  # the next process
+    assert await why_jobs.run_next(app.state.db, None, _nothing)
+    found = (await client.get(url)).json()
+    assert (found["computing"], found["attribution"]["details"]["status"]) == (False, "ok")
+    assert not await why_jobs.run_next(app.state.db, None, _nothing)
+
+
+async def test_a_job_of_a_dead_server_is_taken_over_but_not_forever(app, client, run) -> None:
+    db = app.state.db
+    span = next(s["id"] for s in run["spans"] if s["span_type"] == "llm_call")
+    await why_jobs.request(db, "default", span)
+    await db.execute("UPDATE why_jobs SET locked_by=gen_random_uuid(), locked_at=now()")
+    assert not await why_jobs.run_next(db, None, _nothing)  # its server is alive
+    await db.execute(
+        "UPDATE why_jobs SET locked_at=now() - interval '5 minutes', attempts=$1",
+        why_jobs.MAX_ATTEMPTS,
+    )
+    assert await why_jobs.run_next(db, None, _nothing)
+    found = (await client.get(f"/api/v1/spans/{span}/attribution")).json()["attribution"]
+    assert "server stopped each time" in found["details"]["error"]
+
+
+async def test_a_crash_is_retried(app, client, run, monkeypatch) -> None:
+    async def crash(*_: object, **__: object) -> None:
+        raise RuntimeError("bug")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(why, "compute_attribution", crash)
+        span = await ask(client, run)
+        await app.state.task_runner.shutdown()
+    db = app.state.db
+    assert await why_jobs.is_running(db, "default", span)
+    await db.execute("UPDATE why_jobs SET next_attempt_at=now()")
+    assert await why_jobs.run_next(db, None, _nothing)
+    found = (await client.get(f"/api/v1/spans/{span}/attribution")).json()["attribution"]
+    assert found["details"]["status"] == "ok"
+
+
+async def test_a_failed_attempt_does_not_hide_the_explanation(
+    app, client, run, monkeypatch
+) -> None:
+    span = await ask(client, run)
+    await app.state.task_runner.shutdown()
+
+    class Limited(Model):
+        async def chat(self, model, messages, tools, params) -> dict:
+            raise ChatError("rate limited", fatal=True)
+
+    monkeypatch.setattr(why, "_llm", Limited())
+    await ask(client, run)
+    await app.state.task_runner.shutdown()
+    found = (await client.get(f"/api/v1/spans/{span}/attribution")).json()["attribution"]
+    assert found["details"]["status"] == "ok"
+    assert found["details"]["last_error"]["error"] == "rate limited"
+
+
+async def test_a_workspace_cannot_spend_without_end(client, run, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "workspace_calls_per_day", 10)
+    span = next(s["id"] for s in run["spans"] if s["span_type"] == "llm_call")
+    calls = []
+
+    class Counting(Model):
+        async def chat(self, model, messages, tools, params) -> dict:
+            calls.append(model)
+            return await super().chat(model, messages, tools, params)
+
+    monkeypatch.setattr(why, "_llm", Counting())
+    url = f"/api/v1/spans/{span}/try-model"
+    tries = [client.post(url, json={"model": "tiny"}) for _ in range(20)]
+    codes = [r.status_code for r in await asyncio.gather(*tries)]
+    assert len(calls) == 10 and 400 in codes
+    cost = (await client.get(f"/api/v1/spans/{span}/attribution/cost")).json()
+    assert cost["possible"] is False and "limit" in cost["reason"]

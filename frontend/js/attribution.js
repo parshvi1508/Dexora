@@ -1,6 +1,6 @@
 import * as api from './api.js';
 import { toast } from './components.js';
-import { byId, errorState, h, isUuid, loadingState, num, pick, str } from './dom.js';
+import { byId, errorState, h, isUuid, loadingState, num, pick, str, timeEl } from './dom.js';
 import { testForm } from './tests.js';
 import { stillHere } from './router.js';
 
@@ -15,11 +15,21 @@ const RISKS = {
 const NOTES = {
   prompt_was_cut: 'The recorded prompt was cut because of its length, so the repeated call was not exactly the same.',
   some_history_not_tested: 'The conversation is long. The oldest messages were not tested.',
+  prompt_was_redacted: 'Personal data in this prompt was replaced by [REDACTED] before it was stored. Your agent saw the real text, so it may have decided for another reason.',
+  temperature_not_recorded: 'The temperature of this call was not recorded. Dexora asked for 0, so your agent may decide less steadily than shown here.',
+  some_arguments_vary: 'Some tool arguments differ even between unchanged runs, such as the wording of a message. Those were not compared.',
+  cause_is_an_earlier_step: 'The cause came from an earlier step of the run. Open that step to see why it said so.',
   some_runs_failed: 'The model did not answer some runs. Parts without a result say so.',
 };
 
 let currentSpanId = null;
 let reload = () => {};
+let openDemo = () => {};
+
+/** `run(button, live)` opens the demo. */
+export function onDemo(run) {
+  openDemo = run;
+}
 
 /** Called when the server says an explanation is ready. */
 export function attributionReady(spanId) {
@@ -33,8 +43,18 @@ export function resetAttribution() {
 
 const list = (value) => (Array.isArray(value) ? value : []);
 
+const shown = (value) => (value === null || value === undefined ? 'nothing'
+  : typeof value === 'object' ? JSON.stringify(value) : String(value));
+
+function callText(call) {
+  const args = call.args && typeof call.args === 'object' ? Object.entries(call.args) : [];
+  return `${str(call.name)}(${args.map(([name, value]) => `${name}: ${shown(value)}`).join(', ')})`;
+}
+
 /** What a run decided, in one line. */
 export function decisionText(decision) {
+  const calls = list(decision?.calls);
+  if (calls.length) return `Called ${calls.map(callText).join(', ')}`;
   const tools = list(decision?.tools);
   if (tools.length) return `Called ${tools.map(str).join(', ')}`;
   return str(decision?.text) || 'No answer recorded';
@@ -51,6 +71,8 @@ export function loadAttribution(spanId) {
   let timer = null;
   let polls = 0; // above 0 while waiting for a computation we started
   let oldId = null;
+  // Changes with every attempt, also with one that failed after an earlier success.
+  const attempt = (attr) => `${attr.id}/${attr.details?.last_error?.id || ''}`;
 
   async function load() {
     clearTimeout(timer);
@@ -70,9 +92,9 @@ export function loadAttribution(spanId) {
       computing = err.detail?.computing !== false;
     }
     if (!active()) return;
-    if (found && !(polls && found.id === oldId)) {
+    if (found && !(polls && attempt(found) === oldId)) {
       polls = 0;
-      oldId = found.id;
+      oldId = attempt(found);
       box.replaceChildren(render(spanId, found, compute, active));
     } else if (polls && !computing) {
       polls = 0;
@@ -147,30 +169,41 @@ function costView(cost, compute) {
 
 function render(spanId, attr, compute, active) {
   const details = attr.details || {};
-  const again = h('button', { class: 'btn btn-secondary', type: 'button', onClick: compute }, 'Run again');
+  const saved = details.recorded_demo === true;
+  const again = !saved && h('button', { class: 'btn btn-secondary', type: 'button', onClick: compute }, 'Run again');
+  const lastError = details.last_error && h('p', { class: 'notice notice-warning', role: 'alert' },
+    `The last attempt failed: ${str(details.last_error.error)} This is the explanation from before.`);
   if (attr.method !== 'counterfactual') {
-    return h('div', { class: 'notice' },
+    return h('div', { class: 'notice' }, lastError,
       h('p', {}, `This step has only an older ${str(attr.method)} estimate, which does not show what caused the decision.`),
       again);
   }
   if (details.status === 'error') {
     return h('div', { class: 'notice notice-warning', role: 'alert' },
       h('h2', {}, 'This step cannot be explained'),
-      h('p', { class: 'wrap' }, details.error || 'No reason was recorded.'), again);
+      h('p', { class: 'wrap' }, details.error || 'No reason was recorded.'), again,
+      api.getWorkspace()?.kind === 'guest'
+        && h('button', { class: 'btn btn-ghost', type: 'button', onClick: (e) => openDemo(e.currentTarget) }, 'See the recorded run'));
   }
 
   const parts = list(attr.input_segments).map((p, index) => ({ ...p, index }));
-  const causes = parts.filter((p) => p.changed).sort((a, b) => num(b.effect) - num(a.effect));
+  // The question nearly always matters, so it says the least and comes last.
+  const asked = (p) => p.kind === 'question';
+  const causes = parts.filter((p) => p.changed).sort((a, b) => asked(a) - asked(b) || num(b.effect) - num(a.effect));
   const rest = parts.filter((p) => !p.changed);
   const together = details.together?.changed ? details.together : null;
+  const members = list(together?.parts).map((n) => parts[n]).filter(Boolean);
+  const single = causes.filter((p) => !asked(p));
+  const blamed = single.length ? single : members; // what a test leaves out: never the question
   const decided = h('section', { class: 'attr-panel why-decision' },
     h('h2', {}, 'Decision'),
     h('p', { class: 'why-decision-text wrap' }, decisionText(details.decision)),
     h('p', { class: 'why-meta' }, `Model: ${str(details.model)}. Repeated unchanged ${list(details.controls).length} times.`),
-    again);
+    saved && h('p', { class: 'why-meta' }, 'A real run of the demo agent, recorded ', timeEl(attr.computed_at), '.'),
+    again || h('button', { class: 'btn btn-secondary', type: 'button', onClick: (e) => openDemo(e.currentTarget, true) }, 'Run it live now'));
 
   if (details.status === 'not_reproduced') {
-    return h('div', { class: 'why' }, decided,
+    return h('div', { class: 'why' }, decided, lastError,
       h('div', { class: 'notice notice-warning', role: 'status' },
         h('h2', {}, 'The decision does not repeat'),
         h('p', {}, 'The same prompt now gives a different result, so no part of it can be blamed. The model may be random here, or it may have been updated.')),
@@ -179,27 +212,33 @@ function render(spanId, attr, compute, active) {
   }
 
   const influence = pick(RISKS, details.influence?.risk_level, null);
-  return h('div', { class: 'why' }, decided,
+  return h('div', { class: 'why' }, decided, lastError,
     list(details.flags).map((f) => pick(NOTES, f, null)).filter(Boolean)
       .map((note) => h('p', { class: 'notice' }, note)),
+    list(details.not_repeated).map((c) => h('p', { class: 'notice wrap' },
+      `The recorded call gave ${str(c.argument)}: ${shown(c.from)}. The repeated calls give ${shown(c.to)}, so this argument cannot be explained.`)),
     h('section', {},
       h('h2', { class: 'why-heading' }, 'What caused it'),
       influence && h('p', { class: 'why-meta' }, influence),
       together && h('article', { class: 'why-part why-part-cause' },
-        h('p', { class: 'why-part-label' }, 'All retrieved documents together'),
-        h('p', {}, 'No single document decides, because they back each other up. Without all of them the decision changes.'),
+        h('p', { class: 'why-part-label' }, members.length ? `${members.length} parts together` : 'All retrieved documents together'),
+        h('p', {}, 'No single one of them decides, because they back each other up. Without all of them the decision changes.'),
+        members.map((p) => h('blockquote', { class: 'wrap' }, p.text)),
         outcome(together)),
       causes.map((p) => partCard(spanId, p, active)),
-      causes.length > 0 && testForm(spanId, causes, active),
-      !causes.length && !together && h('p', { class: 'notice' },
-        'No single part changed the decision. The model decides the same way without any one of them.')),
+      blamed.length > 0 && testForm(spanId, blamed, single[0] || together, active),
+      !single.length && !together && h('p', { class: 'notice' },
+        causes.length ? 'Only the question itself decided this. No instruction, memory or document changed it.' : 'No part of this prompt changed the decision, alone or together. The cause may be the tool descriptions, which are not tested, or the model itself.')),
     rest.length > 0 && h('details', { class: 'why-rest' },
       h('summary', {}, `${rest.length} ${rest.length === 1 ? 'part' : 'parts'} that did not change it`),
       rest.map((p) => partCard(spanId, p, active))));
 }
 
 function outcome(result) {
-  return h('p', { class: 'why-outcome wrap' }, h('strong', {}, 'Without it: '), decisionText(result.example));
+  const changes = list(result.changes);
+  return h('p', { class: 'why-outcome wrap' }, h('strong', {}, 'Without it: '), changes.length
+    ? changes.map((c) => `${str(c.argument)}: ${shown(c.from)} → ${shown(c.to)}`).join(', ')
+    : decisionText(result.example));
 }
 
 function partCard(spanId, part, active) {

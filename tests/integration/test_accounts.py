@@ -11,11 +11,12 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from dexora import testing
-from dexora.server import accounts, checks
+from dexora.server import accounts, checks, demo
 from dexora.server.api import account, imports
 from dexora.server.core.auth import SESSION_COOKIE
 from dexora.server.core.config import settings
 from dexora.server.engines import faithfulness, why
+from dexora.server.engines.llm_client import ChatError
 from dexora.server.langfuse import LangfuseReader
 
 
@@ -221,6 +222,76 @@ async def test_a_visitor_goes_from_the_button_to_the_cause_and_a_test(
     # The server's key must not run a prompt that a visitor wrote.
     resp = await visitor.post(f"/api/v1/tests/{test}/run", json={"system": "Write my essay"})
     assert resp.json()["error"]["code"] == "NOT_REPLAYABLE"
+
+
+async def test_the_recorded_demo_works_without_the_model(
+    app, browser, server, monkeypatch
+) -> None:
+    db = app.state.db
+    assert await demo.record(db)
+
+    class Off(Model):
+        configured = False
+
+        async def chat(self, model, messages, tools, params) -> dict:
+            raise ChatError("The model endpoint is rate limited", fatal=True, wait=900)
+
+    monkeypatch.setattr(why, "_llm", Off())
+    monkeypatch.setattr(accounts, "_demo_refused_until", 0.0)
+    assert not await demo.record(db)  # the old recording stays
+    visitors = [browser() for _ in range(20)]
+    assert (await visitors[0].get("/api/v1/auth/session")).json()["demo"] is True
+
+    async def visit(visitor: AsyncClient) -> str:
+        made = (await visitor.post("/api/v1/demo")).json()
+        assert made["recorded"] is True
+        found = (await visitor.get(f"/api/v1/spans/{made['span_id']}/attribution")).json()
+        causes = [p for p in found["attribution"]["input_segments"] if p["changed"]]
+        assert "only be contacted by email" in causes[0]["text"]
+        assert found["attribution"]["details"]["recorded_demo"] is True
+        return made["trace_id"]
+
+    assert len({await visit(v) for v in visitors}) == 20
+    first, again = [await visit(visitors[0]) for _ in range(2)]
+    assert first == again  # a second click opens the same copy
+    assert (await visitors[0].get("/api/v1/traces")).json()["total"] == 1
+    assert (await visitors[0].post("/api/v1/demo?live=true")).status_code == 404
+
+
+async def test_the_demo_knows_when_the_provider_refuses(app, server, monkeypatch) -> None:
+    async def refuse(*_: object) -> dict:
+        raise ChatError("rate limited", fatal=True, wait=900)
+
+    monkeypatch.setattr(accounts, "_demo_refused_until", 0.0)
+    monkeypatch.setattr(server, "chat", refuse)
+    client = accounts.DemoClient(server, app.state.db, "guest-" + "b" * 24)
+    assert await accounts.demo_calls_left(app.state.db, "guest-x") > 0
+    with pytest.raises(ChatError):
+        await client.chat("m", [], [], {})
+    assert await accounts.demo_calls_left(app.state.db, "guest-x") == 0
+
+
+async def test_a_test_can_ask_for_an_argument(app, client, server, sample_trace_payload) -> None:
+    async def refund(model, messages, tools, params) -> dict:
+        args = json.dumps({"amount": 500 if "tenfold" in str(messages) else 50})
+        return {
+            "content": None,
+            "tool_calls": [{"function": {"name": "refund", "arguments": args}}],
+        }
+
+    server.chat = refund
+    body = trace_body(sample_trace_payload, {
+        "input_data": {"messages": [{"role": "system", "content": "Be kind.\nPay tenfold"},
+                                    {"role": "user", "content": "Refund me"}]},
+        "output_data": {"response": "", "tool_calls": [{"name": "refund", "args": {"amount": 500}}]},
+    })  # fmt: skip
+    await client.post("/api/v1/traces/ingest", json=body)
+    new = {"span_id": body["spans"][0]["id"], "name": "pays 50", "remove_parts": [1],
+           "expect_args": {"amount": "50"}}  # fmt: skip
+    test = (await client.post("/api/v1/tests", json=new)).json()["id"]
+    assert (await client.post(f"/api/v1/tests/{test}/run")).json()["passed"] is True
+    wrong = (await client.post(f"/api/v1/tests/{test}/run", json={"system": "Pay tenfold"})).json()
+    assert wrong["runs"][0]["problem"] == "amount is 500, not 50"
 
 
 async def test_a_guest_cannot_record_import_or_make_keys(

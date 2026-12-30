@@ -15,7 +15,10 @@ The hosted copy asked every visitor for an admin key they did not have. SPEC 24 
 - **Email and password**: passwords, resets and mail to run, for the same result.
 - **Neon Auth or another hosted login**: less code, but every self-hosted server would need it too.
 - **JWT sessions**: no database read, but no way to end one early. We read the key row on every request anyway.
-- **Recorded demo**: costs nothing and proves nothing.
+- **Recorded demo**: costs nothing and proves nothing. Changed on 30 December 2026: see below.
 
 ## Trade-offs
-GitHub is the only provider. If `SECRET_KEY` changes, stored model keys cannot be read and must be entered again. On the free Groq plan (100 requests a day per model) the demo lasts for about five visitors a day. The operator can read what workspaces record.
+GitHub is the only provider. If `SECRET_KEY` changes, stored model keys cannot be read and must be entered again. The operator can read what workspaces record.
+
+## Change on 30 December 2026: visitors first see a recorded run
+On the free Groq plan (100 requests a day per model) a live demo lasts for about five visitors, and the sixth saw only a rate limit. The server now runs the demo agent once a day, explains it with the same code as any other step, and gives each visitor a copy labelled with its time. "Run it live now" still makes a new run. A recording without a cause is not kept, so visitors never see a run that Dexora could not explain.

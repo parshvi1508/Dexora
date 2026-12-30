@@ -110,15 +110,23 @@ async def why(step_id: UUID, again: bool = False) -> dict:
     Repeats the call without each part on the step's own model (often 15 or more model calls), so
     it can take a minute. A stored explanation is returned unless again is true.
     status not_reproduced means the decision does not repeat, so no part can be blamed.
+    changes lists tool arguments that are different without a part. caused_only_together holds
+    part numbers that change the decision only when all of them are removed.
     """
     before = await _explanation(step_id)
     found = before
+
+    def attempt(explanation: dict | None) -> tuple:
+        """Changes with every attempt, also with one that failed after an earlier success."""
+        last = ((explanation or {}).get("details") or {}).get("last_error") or {}
+        return (explanation or {}).get("id"), last.get("id")
+
     if before is None or again:
         await _call("POST", "attribution/compute", json={"span_id": str(step_id)})
         for _ in range(int(WAIT_SECONDS / POLL_SECONDS)):
             await asyncio.sleep(POLL_SECONDS)
             found = await _explanation(step_id)
-            if found and found["id"] != (before or {}).get("id"):
+            if found and attempt(found) != attempt(before):
                 break
         else:
             raise ToolError("Still computing. Call why again in a minute.")
@@ -129,6 +137,7 @@ async def why(step_id: UUID, again: bool = False) -> dict:
         {
             "status": details.get("status", "unknown"),
             "error": details.get("error"),
+            "last_attempt_failed": (details.get("last_error") or {}).get("error"),
             "model": details.get("model"),
             "decision": details.get("decision"),
             "caused_by": [p for p in parts if p.get("changed")],
@@ -137,7 +146,8 @@ async def why(step_id: UUID, again: bool = False) -> dict:
                 for p in parts
                 if not p.get("changed")
             ],
-            "retrieved_parts_together": details.get("together"),
+            "caused_only_together": details.get("together"),
+            "arguments_not_repeated": details.get("not_repeated"),
             "memory_influence": details.get("influence"),
             "notes": details.get("flags"),
         }

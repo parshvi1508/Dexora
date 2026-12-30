@@ -19,6 +19,8 @@ from dexora.server.accounts import (
     DEMO_USED_UP,
     EVERYONE,
     GUEST_HOURS,
+    GUESTS,
+    GUESTS_PER_DAY,
     PROVIDERS,
     DemoClient,
     delete_old_guests,
@@ -28,8 +30,9 @@ from dexora.server.accounts import (
     new_guest,
     save_model_key,
     sign_in,
+    spend,
 )
-from dexora.server.api.traces import record_trace
+from dexora.server.api.traces import TraceConflict, record_trace
 from dexora.server.checks import judge_ready
 from dexora.server.core.auth import (
     SESSION_COOKIE,
@@ -44,8 +47,9 @@ from dexora.server.core.auth import (
     verify_api_key,
 )
 from dexora.server.core.config import settings
+from dexora.server.core.db import DatabasePool
 from dexora.server.core.errors import error_response, soft_endpoint
-from dexora.server.demo import run_agent
+from dexora.server.demo import recorded_run, recording_exists, run_agent
 from dexora.server.engines import why
 from dexora.server.engines.llm_client import ChatError
 from dexora.server.models.trace import TraceIngest
@@ -59,14 +63,19 @@ USER_URL = "https://api.github.com/user"
 STATE_COOKIE = "dexora_oauth"
 STATE_PATH = "/api/v1/auth/github"
 MIN_DEMO_CALLS = 20  # one agent run and its explanation
+DEMO_OFF = ("DEMO_OFF", "the demo is not switched on here")
 
 
 def github_ready() -> bool:
     return bool(settings.github_client_id and settings.github_client_secret)
 
 
-def demo_ready() -> bool:
+def live_demo_ready() -> bool:
     return settings.demo_calls_per_day > 0 and why._llm.configured
+
+
+async def demo_ready(db: DatabasePool) -> bool:
+    return live_demo_ready() or settings.demo_calls_per_day > 0 and await recording_exists(db)
 
 
 def _https(request: Request) -> bool:
@@ -104,7 +113,7 @@ async def _end_session(request: Request) -> None:
 async def session(request: Request) -> dict:
     """What the first page needs: ways in, and who is signed in. Never 401."""
     db = request.app.state.db
-    options = {"github": github_ready(), "demo": demo_ready()}
+    options = {"github": github_ready(), "demo": await demo_ready(db)}
     raw = request.headers.get("x-api-key") or request.cookies.get(SESSION_COOKIE)
     ctx = await authenticate(db, raw) if raw else None
     if ctx is None or ctx.scope != "admin":
@@ -240,10 +249,14 @@ async def github_callback(request: Request, code: str = "", state: str = "") -> 
 
 @router.post("/demo", status_code=201, response_model=None)
 @soft_endpoint
-async def run_demo(request: Request, response: Response) -> dict | JSONResponse:
-    """Run the demo agent now. A visitor who is not signed in gets a workspace for a day."""
-    if not demo_ready():
-        return error_response(404, "DEMO_OFF", "the demo is not switched on here")
+async def run_demo(
+    request: Request, response: Response, live: bool = False
+) -> dict | JSONResponse:
+    """Show the last recorded run with its explanation, or run the agent now.
+
+    A visitor who is not signed in gets a workspace for a day."""
+    if settings.demo_calls_per_day <= 0:
+        return error_response(404, *DEMO_OFF)
     if not same_site(request.headers):
         return error_response(403, "OTHER_SITE", "request from another site")
     db, guest = request.app.state.db, None
@@ -254,21 +267,41 @@ async def run_demo(request: Request, response: Response) -> dict | JSONResponse:
     except HTTPException:  # no key, or one that no longer works
         ctx, guest = None, new_guest()
     tenant_id = ctx.tenant_id if ctx else str(guest)
-    if await demo_calls_left(db, tenant_id) < MIN_DEMO_CALLS:
+
+    recorded = None if live else await recorded_run(db, tenant_id)
+    if recorded:
+        run = recorded[0]
+    elif not live_demo_ready():
+        return error_response(404, *DEMO_OFF)
+    elif await demo_calls_left(db, tenant_id) < MIN_DEMO_CALLS:
         return error_response(429, "DEMO_USED_UP", DEMO_USED_UP)
-    try:
-        payload = TraceIngest(**await run_agent(DemoClient(why._llm, db, tenant_id)))
-    except ChatError as exc:
-        return error_response(502, "DEMO_FAILED", f"The model did not answer: {exc}")
+    else:
+        try:
+            run = await run_agent(DemoClient(why._llm, db, tenant_id))
+        except ChatError as exc:
+            return error_response(502, "DEMO_FAILED", f"The model did not answer: {exc}")
+    payload = TraceIngest(**run)
     if ctx is None:
+        if not await spend(db, EVERYONE, GUESTS, 1, GUESTS_PER_DAY):
+            return error_response(429, "TOO_MANY_GUESTS", "Too many visitors today. Try tomorrow.")
         await delete_old_guests(db, request.app.state.blob)
         raw = await create_session(db, tenant_id, GUEST_HOURS)
         ctx = await authenticate(db, raw)
         assert ctx is not None
         _set_session(response, request, raw, GUEST_HOURS)
-    await record_trace(request, payload, ctx, is_demo=True)
     step = next(s for s in payload.spans if s.span_type == "llm_call")
-    return {"trace_id": str(payload.id), "span_id": str(step.id)}
+    found = {"trace_id": str(payload.id), "span_id": str(step.id), "recorded": bool(recorded)}
+    # The recorded run has the same ids each time, so a second click opens the same copy.
+    if recorded and await db.fetchval("SELECT 1 FROM attributions WHERE span_id=$1", step.id):
+        return found
+    try:
+        await record_trace(request, payload, ctx, is_demo=True)
+    except TraceConflict:
+        if not recorded:
+            raise
+    if recorded:
+        await why.store(db, step.id, recorded[1], recorded[2])
+    return found
 
 
 @router.get("/demo/usage", response_model=None)

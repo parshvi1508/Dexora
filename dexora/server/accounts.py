@@ -6,6 +6,7 @@ import base64
 import hashlib
 import logging
 import secrets
+import time
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -21,7 +22,10 @@ log = logging.getLogger(__name__)
 GUEST_HOURS = 24
 EVERYONE = "*"  # the row of daily_usage that counts all workspaces together
 DEMO_CALLS = "demo_calls"
+REPLAY_CALLS = "replay_calls"
 INGEST_BYTES = "ingest_bytes"
+GUESTS = "guests"
+GUESTS_PER_DAY = 2000  # each holds one small run, for a day
 
 # A fixed list: with a free address, a stranger could make this server call internal hosts.
 PROVIDERS = {
@@ -121,7 +125,25 @@ async def spend(db: DatabasePool, tenant_id: str, kind: str, amount: int, limit:
     )
 
 
+# The provider can refuse before our own count is used up, because the key is also used elsewhere.
+_demo_refused_until = 0.0
+
+
+async def calls_left(db: DatabasePool, tenant_id: str) -> int | None:
+    """Repeated calls that a workspace may still make today. None without a limit."""
+    if not settings.workspace_calls_per_day:
+        return None
+    used = await db.fetchval(
+        "SELECT amount FROM daily_usage WHERE day=current_date AND kind=$1 AND tenant_id=$2",
+        REPLAY_CALLS,
+        tenant_id,
+    )
+    return max(0, settings.workspace_calls_per_day - (used or 0))
+
+
 async def demo_calls_left(db: DatabasePool, tenant_id: str) -> int:
+    if time.monotonic() < _demo_refused_until:
+        return 0
     rows = await db.fetch(
         """SELECT tenant_id, amount FROM daily_usage
            WHERE day=current_date AND kind=$1 AND tenant_id=ANY($2::text[])""",
@@ -144,6 +166,10 @@ async def ingest_fits(db: DatabasePool, tenant_id: str, size: int) -> bool:
 
 
 INGEST_FULL = "This workspace has recorded its limit for today. Try again tomorrow (UTC)."
+CALLS_USED_UP = (
+    "This workspace has used its limit of repeated model calls for today. "
+    "Try again tomorrow (UTC), or raise WORKSPACE_CALLS_PER_DAY on your own server."
+)
 DEMO_USED_UP = (
     "Today's free demo calls are used up. Sign in and add your own model key, "
     "or come back tomorrow (UTC)."
@@ -223,11 +249,14 @@ async def payer(db: DatabasePool, tenant_id: str, is_demo: bool) -> Payer:
     return Payer("server", settings.xai_llm_api_url)
 
 
-class DemoClient:
-    """The server's own client, for as long as today's demo calls last."""
+class CappedClient:
+    """A client that counts every call in the database first, and stops at the limits."""
 
-    def __init__(self, inner: Any, db: DatabasePool, tenant_id: str) -> None:
-        self._inner, self._db, self._tenant_id = inner, db, tenant_id
+    def __init__(
+        self, inner: Any, db: DatabasePool, kind: str, limits: list[tuple[str, int]], message: str
+    ) -> None:
+        self._inner, self._db, self._kind = inner, db, kind
+        self._limits, self._message = limits, message
 
     @property
     def configured(self) -> bool:
@@ -236,12 +265,40 @@ class DemoClient:
     async def chat(
         self, model: str, messages: list[dict], tools: list[dict], params: dict
     ) -> dict:
-        own, everyone = settings.demo_calls_per_workspace, settings.demo_calls_per_day
-        if not await spend(self._db, self._tenant_id, DEMO_CALLS, 1, own) or not await spend(
-            self._db, EVERYONE, DEMO_CALLS, 1, everyone
-        ):
-            raise ChatError(DEMO_USED_UP, fatal=True)
+        for tenant_id, limit in self._limits:
+            if not await spend(self._db, tenant_id, self._kind, 1, limit):
+                raise ChatError(self._message, fatal=True)
         return await self._inner.chat(model, messages, tools, params)
+
+
+def capped(inner: Any, db: DatabasePool, tenant_id: str) -> Any:
+    """The client of a workspace, for as long as its calls of today last."""
+    limit = settings.workspace_calls_per_day
+    if not limit:
+        return inner
+    return CappedClient(inner, db, REPLAY_CALLS, [(tenant_id, limit)], CALLS_USED_UP)
+
+
+class DemoClient(CappedClient):
+    """The server's own client, for as long as today's demo calls last."""
+
+    def __init__(self, inner: Any, db: DatabasePool, tenant_id: str) -> None:
+        limits = [
+            (tenant_id, settings.demo_calls_per_workspace),
+            (EVERYONE, settings.demo_calls_per_day),
+        ]
+        super().__init__(inner, db, DEMO_CALLS, limits, DEMO_USED_UP)
+
+    async def chat(
+        self, model: str, messages: list[dict], tools: list[dict], params: dict
+    ) -> dict:
+        global _demo_refused_until
+        try:
+            return await super().chat(model, messages, tools, params)
+        except ChatError as exc:
+            if exc.wait:
+                _demo_refused_until = time.monotonic() + exc.wait
+            raise
 
 
 def own_client(found: Payer) -> GroqClient:

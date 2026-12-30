@@ -10,21 +10,22 @@ import asyncio
 import logging
 import re
 import uuid
-from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field, replace
-from itertools import combinations
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
 import orjson
 
+from dexora.sdk.scrubber import DEFAULT_REPLACEMENT
 from dexora.server import accounts
 from dexora.server.core.blob import BlobStore
 from dexora.server.core.config import settings
 from dexora.server.core.db import DatabasePool
 from dexora.server.core.jsonsafe import clean_json, loads
+from dexora.server.engines.decisions import WORDS, Decision, Reference, overlap
 from dexora.server.engines.llm_client import ChatError, GroqClient
 from dexora.server.engines.xai import AttributionOutput, Segment, compute_memory_influence
 
@@ -34,28 +35,16 @@ METHOD = "counterfactual"
 RUNS = 3  # unchanged runs, and runs of a part that seems to matter
 MAX_PARTS = 12
 MIN_DOCUMENT_CHARS = 8
-SAME_ANSWER = 0.6  # word overlap, as a share of the overlap between unchanged runs
-NOISE_MARGIN = 0.05
+GROUP_PROBES = 12  # single runs that narrow a combination of parts down
 REMOVED = "(removed)"
 
 _ROLES = {"human": "user", "ai": "assistant", "function": "tool", "developer": "system"}
-_WORDS = re.compile(r"\d+(?:[.,]\d+)*|\w+")
 _llm = GroqClient()
 _slots = asyncio.Semaphore(settings.xai_max_concurrent)
 
 
 class NotReplayable(Exception):
     """The step cannot be explained. The message is shown to the user."""
-
-
-@dataclass(frozen=True, slots=True)
-class Decision:
-    text: str = ""
-    tools: tuple[str, ...] = ()
-    calls: list[dict] = field(default_factory=list)
-
-    def summary(self) -> dict[str, Any]:
-        return {"text": self.text[:2000], "tools": list(self.tools), "calls": self.calls[:10]}
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,14 +135,14 @@ def read_decision(data: Any) -> Decision:
     data = data if isinstance(data, dict) else {}
     raw = data.get("tool_calls")
     calls = [
-        {"name": c["name"], "args": c.get("args")}
+        (c["name"], c.get("args"))
         for c in (raw if isinstance(raw, list) else [])
         if isinstance(c, dict) and isinstance(c.get("name"), str)
     ]
     text = data.get("response")
     if not isinstance(text, str):
         text = data["result"] if isinstance(data.get("result"), str) else ""
-    return Decision(text, tuple(sorted(c["name"] for c in calls)), calls)
+    return Decision.of(text, calls)
 
 
 async def _payload(blob: BlobStore | None, row: Any) -> tuple[Any, Any]:
@@ -230,14 +219,16 @@ async def paid(db: DatabasePool, call: Call) -> AsyncIterator[Call]:
         client = accounts.own_client(who)
         try:
             yield replace(
-                call, client=client, slots=asyncio.Semaphore(settings.xai_max_concurrent)
+                call,
+                client=accounts.capped(client, db, call.tenant_id),
+                slots=asyncio.Semaphore(settings.xai_max_concurrent),
             )
         finally:
             await client.close()
     elif who.kind == "demo":
         yield replace(call, client=accounts.DemoClient(_llm, db, call.tenant_id))
     else:
-        yield call
+        yield replace(call, client=accounts.capped(_llm, db, call.tenant_id))
 
 
 # --- parts of the prompt ------------------------------------------------------
@@ -263,7 +254,7 @@ def _lines(text: str, start: int, end: int) -> list[tuple[int, int]]:
     return [
         (start + m.start(), start + m.end())
         for m in re.finditer(r"[^\n]+", text[start:end])
-        if _WORDS.search(m.group())
+        if WORDS.search(m.group())
     ]
 
 
@@ -352,54 +343,9 @@ def without(messages: list[dict], removed: list[Part]) -> list[dict]:
         text = out[part.message]["content"]
         out[part.message]["content"] = text[: part.start] + text[part.end :]
     for i in {p.message for p in removed}:
-        if not _WORDS.search(out[i]["content"]):
+        if not WORDS.search(out[i]["content"]):
             out[i]["content"] = REMOVED
     return out
-
-
-# --- comparing decisions ------------------------------------------------------
-
-
-def overlap(a: str, b: str) -> float:
-    """Share of words two texts have in common, from 0 to 1."""
-    wa, wb = Counter(_WORDS.findall(a.lower())), Counter(_WORDS.findall(b.lower()))
-    total = sum(wa.values()) + sum(wb.values())
-    return 2 * sum((wa & wb).values()) / total if total else 1.0
-
-
-@dataclass(frozen=True, slots=True)
-class Reference:
-    """The unchanged runs, and how far they differ among themselves."""
-
-    runs: list[Decision]
-    tools: tuple[str, ...]
-    agreement: float
-    lowest: float
-
-    @classmethod
-    def of(cls, runs: list[Decision]) -> Reference:
-        tools, _ = Counter(r.tools for r in runs).most_common(1)[0]
-        if tools:
-            share = sum(r.tools == tools for r in runs) / len(runs)
-            return cls(runs, tools, share, share)
-        same = [r for r in runs if not r.tools]
-        sims = [overlap(a.text, b.text) for a, b in combinations(same, 2)] or [1.0]
-        return cls(same, (), sum(sims) / len(sims), min(sims))
-
-    def effect(self, run: Decision) -> tuple[float, bool]:
-        """How far a run is from the unchanged ones (0 to 1), and whether that is a change."""
-        if self.tools or run.tools:
-            changed = run.tools != self.tools
-            return float(changed), changed
-        near = sum(overlap(run.text, r.text) for r in self.runs) / len(self.runs)
-        loss = max(0.0, self.agreement - near) / (self.agreement or 1.0)
-        return loss, near < self.lowest - NOISE_MARGIN
-
-    def matches(self, recorded: Decision) -> bool:
-        if self.tools or recorded.tools:
-            return recorded.tools == self.tools
-        near = sum(overlap(recorded.text, r.text) for r in self.runs) / len(self.runs)
-        return near >= SAME_ANSWER * self.agreement
 
 
 # --- running ------------------------------------------------------------------
@@ -417,17 +363,10 @@ async def _run(call: Call, messages: list[dict], model: str | None = None) -> De
                 raise NotReplayable(str(exc)) from exc
             log.warning("replay failed: %s", exc)
             return None
-    calls: list[dict[str, Any]] = []
-    for c in message.get("tool_calls") or []:
-        function = c.get("function") or {}
-        args = function.get("arguments")
-        try:
-            args = orjson.loads(args) if isinstance(args, str) else args
-        except orjson.JSONDecodeError:
-            pass
-        calls.append({"name": str(function.get("name")), "args": args})
-    decision = Decision(
-        str(message.get("content") or ""), tuple(sorted(str(c["name"]) for c in calls)), calls
+    functions = [c.get("function") or {} for c in message.get("tool_calls") or []]
+    decision = Decision.of(
+        str(message.get("content") or ""),
+        [(str(f.get("name")), f.get("arguments")) for f in functions],
     )
     return decision if decision.text.strip() or decision.tools else None
 
@@ -454,7 +393,53 @@ async def _test(call: Call, reference: Reference, parts: list[Part]) -> dict[str
         "changed_runs": changed,
         "runs": len(results),
         "example": example.summary() if example else None,
+        "changes": reference.changes(example) if example else [],
     }
+
+
+async def _smallest(
+    call: Call, reference: Reference, parts: list[Part], group: list[int]
+) -> list[int]:
+    """The fewest parts of a group that change the decision when they are removed together.
+
+    Removing the whole group is known to change it, and removing one part is known not to."""
+    needed: list[int] = []
+    rest, probes = list(group), GROUP_PROBES
+    while rest:
+        # Without `needed` and the first `high` of the rest, the decision changes.
+        low, high = max(0, 2 - len(needed)), len(rest)
+        while low < high and probes:
+            middle, probes = (low + high) // 2, probes - 1
+            removed = [parts[n] for n in needed + rest[:middle]]
+            runs = await _repeat(call, without(call.messages, removed), 1)
+            if any(reference.effect(r)[1] for r in runs):
+                high = middle
+            else:
+                low = middle + 1
+        if low < high:  # no probes left: this set is not the smallest, but it is a cause
+            return sorted(needed + rest[:high])
+        if not high:
+            break
+        needed.append(rest[high - 1])
+        rest = rest[: high - 1]
+    return sorted(needed)
+
+
+async def _combination(
+    call: Call, reference: Reference, parts: list[Part], group: list[int]
+) -> dict[str, Any] | None:
+    """Parts that hide each other, such as two memories that say the same. None without any."""
+    if len(group) < 2:
+        return None
+    whole = await _test(call, reference, [parts[n] for n in group])
+    if not whole["changed"]:
+        return None
+    fewest = await _smallest(call, reference, parts, group)
+    if len(fewest) < len(group):
+        found = await _test(call, reference, [parts[n] for n in fewest])
+        if found["changed"]:
+            return {"parts": fewest, **found}
+    return {"parts": group, **whole}
 
 
 async def explain(call: Call) -> dict[str, Any]:
@@ -465,8 +450,8 @@ async def explain(call: Call) -> dict[str, Any]:
     controls = await _repeat(call, call.messages, RUNS)
     if len(controls) < 2:
         raise NotReplayable("The model did not answer when the step was repeated. Try later.")
-    reference = Reference.of(controls)
-    flags = ["prompt_was_cut"] if call.truncated else []
+    reference = Reference.of(controls, call.recorded)
+    flags = _doubts(call, reference)
     result: dict[str, Any] = {
         "status": "ok",
         "model": call.model,
@@ -474,6 +459,7 @@ async def explain(call: Call) -> dict[str, Any]:
         "controls": [c.summary() for c in controls],
         "agreement": round(reference.agreement, 4),
         "flags": flags,
+        "not_repeated": reference.not_repeated,
         "parts": [
             {"text": p.text, "label": p.label, "kind": p.kind, "effect": None, "changed": False}
             for p in parts
@@ -494,11 +480,35 @@ async def explain(call: Call) -> dict[str, Any]:
     if any(o["effect"] is None for o in outcomes):
         flags.append("some_runs_failed")
 
+    def unchanged(group: list[int]) -> bool:
+        return not any(result["parts"][n]["changed"] for n in group)
+
     retrieved = [n for n in tested if parts[n].kind == "retrieved"]
-    if len(retrieved) > 1 and not any(result["parts"][n]["changed"] for n in retrieved):
-        result["together"] = await _test(call, reference, [parts[n] for n in retrieved])
+    context = [n for n in tested if parts[n].kind != "question"]
+    if unchanged(retrieved):
+        result["together"] = await _combination(call, reference, parts, retrieved)
+    if not result["together"] and unchanged(context) and context != retrieved:
+        result["together"] = await _combination(call, reference, parts, context)
+
+    causes = [n for n in tested if result["parts"][n]["changed"]]
+    causes += (result["together"] or {}).get("parts", [])
+    if any(parts[n].kind in ("history", "tool_result") for n in causes):
+        flags.append("cause_is_an_earlier_step")
     result["influence"] = _influence(result, retrieved)
     return result
+
+
+def _doubts(call: Call, reference: Reference) -> list[str]:
+    """Ways in which the repeated call may differ from the recorded one."""
+    prompt = "\n".join(str(m["content"]) for m in call.messages)
+    found = {
+        "prompt_was_cut": call.truncated,
+        "prompt_was_redacted": DEFAULT_REPLACEMENT in prompt,
+        "temperature_not_recorded": "temperature" not in call.params,
+        "arguments_not_repeated": bool(reference.not_repeated),
+        "some_arguments_vary": reference.varying,
+    }
+    return [flag for flag, applies in found.items() if applies]
 
 
 def _influence(result: dict[str, Any], retrieved: list[int]) -> dict[str, Any] | None:
@@ -507,8 +517,9 @@ def _influence(result: dict[str, Any], retrieved: list[int]) -> dict[str, Any] |
         return None
     together = result["together"]
     scored = [(p["kind"], p["effect"]) for p in result["parts"] if p["changed"]]
-    if together and together["changed"]:
-        scored.append(("retrieved", together["effect"]))
+    if together:
+        kinds = {result["parts"][n]["kind"] for n in together["parts"]}
+        scored += [(kind, together["effect"]) for kind in sorted(kinds)]
     found = compute_memory_influence(
         AttributionOutput([Segment("", 0, 0, k) for k, _ in scored], [e for _, e in scored],
                           None, METHOD),
@@ -535,9 +546,12 @@ def estimate(call: Call, url: str) -> dict[str, Any]:
     """Model calls and tokens that explain() needs. The most, when every part seems to matter."""
     parts = split_parts(call)
     tested = tested_parts(parts)
-    several = sum(parts[n].kind == "retrieved" for n in tested) > 1
+    retrieved = sum(parts[n].kind == "retrieved" for n in tested)
+    context = sum(parts[n].kind != "question" for n in tested)
     fewest = RUNS + len(tested)
-    most = RUNS + RUNS * len(tested) + (RUNS if several else 0)
+    most = RUNS + RUNS * len(tested) + (RUNS if 1 < retrieved < context else 0)
+    if context > 1:  # the whole group, narrowing it down, and the result once more
+        most += RUNS + min(GROUP_PROBES, 3 * context.bit_length()) + RUNS
     given = len(orjson.dumps([call.messages, call.tools])) // CHARS_PER_TOKEN + 1
     answer = len(orjson.dumps([call.recorded.text, call.recorded.calls])) // CHARS_PER_TOKEN + 1
     price = LIST_PRICES.get((urlsplit(url).hostname or "", call.model))
@@ -572,6 +586,10 @@ async def preview(db: DatabasePool, span_id: uuid.UUID, blob: BlobStore | None =
         result["demo_calls_left"] = left
         if left < cost["calls_min"]:
             result |= {"possible": False, "reason": accounts.DEMO_USED_UP}
+    elif result["possible"]:
+        allowed = await accounts.calls_left(db, call.tenant_id)
+        if allowed is not None and allowed < cost["calls_min"]:
+            result |= {"possible": False, "reason": accounts.CALLS_USED_UP}
     return result
 
 
@@ -591,19 +609,32 @@ async def compute_attribution(
         async with paid(db, call) as ready:
             result = await explain(ready)
     except NotReplayable as exc:
-        result = {"status": "error", "error": str(exc), "parts": []}
+        result = failure(str(exc))
+    return await store(db, span_id, result)
 
+
+def failure(reason: str) -> dict[str, Any]:
+    return {"status": "error", "error": reason, "parts": []}
+
+
+async def store(
+    db: DatabasePool, span_id: uuid.UUID, result: dict[str, Any], at: datetime | None = None
+) -> dict[str, str]:
+    """Keep a result of explain(), or the reason why there is none."""
+    result = dict(result)
     parts = result.pop("parts")
     attribution_id = uuid.uuid4()
     await db.execute(
-        """INSERT INTO attributions (id, span_id, method, input_segments, scores, details)
-           VALUES ($1,$2,$3,$4,$5,$6)""",
+        """INSERT INTO attributions
+             (id, span_id, method, input_segments, scores, details, computed_at)
+           VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7, now()))""",
         attribution_id,
         span_id,
         METHOD,
         orjson.dumps(clean_json(parts)).decode(),
         orjson.dumps([p["effect"] or 0.0 if p["changed"] else 0.0 for p in parts]).decode(),
         orjson.dumps(clean_json(result)).decode(),
+        at,
     )
     log.info("why span=%s status=%s parts=%d", span_id, result["status"], len(parts))
     return {"id": str(attribution_id), "span_id": str(span_id), "status": result["status"]}
@@ -643,11 +674,13 @@ async def _compare(call: Call, messages: list[dict], model: str) -> dict[str, An
     runs = await _repeat(call, messages, RUNS, model)
     if not runs:
         raise NotReplayable("The model did not answer. Try again later.")
+    recorded = Reference.of([call.recorded])
     result: dict[str, Any] = {
         "model": model,
         "recorded": call.recorded.summary(),
         "runs": [r.summary() for r in runs],
         "same_tools": sum(r.tools == call.recorded.tools for r in runs),
+        "same_arguments": sum(not recorded.changes(r) for r in runs if r.tools == recorded.tools),
     }
     if not call.recorded.tools:
         shared = [overlap(call.recorded.text, r.text) for r in runs]

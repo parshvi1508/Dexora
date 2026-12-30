@@ -23,7 +23,10 @@ decision from coming back? If not, it is out of scope.
 - Checks also run with that key, when the provider is the one of `JUDGE_API_URL`.
 
 ## 3. Demo
-- "Run the demo agent" makes a real run on a real model, also without signing in. Nothing is canned.
+- The demo opens the last recorded run of the demo agent with its explanation, also without signing in.
+  It is a real run on a real model, repeated once a day and labelled with its time. A run without a
+  cause never replaces it. No free quota lasts for every visitor, and a demo that fails shows nothing.
+- "Run it live now" makes a new run, which the model may decide differently.
 - A visitor gets a guest workspace that is deleted after a day.
 - The server pays, so `DEMO_CALLS_PER_DAY` limits model calls, for one workspace and for all. The
   limit is counted in the database before each call. Only runs the server itself made can use it.
@@ -32,6 +35,21 @@ decision from coming back? If not, it is out of scope.
 The page shows how many model calls **Why?** will make, about how many tokens, a price when the list
 price of the model is known, and whose key pays.
 
+## 4a. What Why? compares
+- **Tools by name, then by argument.** Numbers, ids and short values must be equal. Longer text counts
+  as different below 40% common words or with other numbers. An argument that already differs between
+  unchanged runs is not compared.
+- **Parts that hide each other.** When no part decides alone, all context is removed. If that changes
+  the decision, the group is halved until few parts are left, with at most 12 extra single runs.
+- **Doubts are said**: a redacted or cut prompt, a temperature that was not recorded, an argument that
+  the repeats do not give, a cause that is the result of an earlier step.
+- Not tested: tool descriptions, and causes across steps.
+
+## 4b. Explanations and money
+- A requested explanation is a row in Postgres (`why_jobs`) until its result is stored. After a restart
+  the server starts it again, at most 3 times. A failed attempt never hides an earlier explanation.
+- `WORKSPACE_CALLS_PER_DAY` limits the repeated calls of one workspace, counted before each call.
+
 ## 5. Import from Langfuse
 - Reads the latest runs with a project's API keys. The keys are used once and not stored.
 - Importing again adds only new runs. Only the hosts in `LANGFUSE_URLS` are called.
@@ -39,6 +57,7 @@ price of the model is known, and whose key pays.
 
 ## 6. Tests
 - From a cause, **Keep as a test** saves the call without that part, and the decision that is right.
+- The right decision is a tool, the value of an argument, or words in the answer.
 - A test repeats the call 3 times and passes only when every run is right.
 - `dexora test` runs all of them and exits with 1 when one fails, for CI. `--system FILE` tries a new
   system prompt, `--model` another model.

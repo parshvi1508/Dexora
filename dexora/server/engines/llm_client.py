@@ -28,11 +28,13 @@ MAX_WAIT = 60.0  # a longer rate limit is reported instead of waited for
 
 
 class ChatError(Exception):
-    """A chat call failed. `fatal` means that repeating it cannot help."""
+    """A chat call failed. `fatal` means that repeating it cannot help.
 
-    def __init__(self, message: str, fatal: bool = False) -> None:
+    `wait` is the number of seconds a rate limit lasts, when that is too long to wait for."""
+
+    def __init__(self, message: str, fatal: bool = False, wait: float = 0.0) -> None:
         super().__init__(message)
-        self.fatal = fatal
+        self.fatal, self.wait = fatal, wait
 
 
 class BaseLLMClient(ABC):
@@ -134,6 +136,7 @@ class GroqClient(BaseLLMClient):
                 raise ChatError(
                     f"The model endpoint is rate limited for another {wait:.0f} seconds.",
                     fatal=True,
+                    wait=wait,
                 )
             if attempt < CHAT_RETRIES - 1:
                 self._resume_at = max(self._resume_at, time.monotonic() + wait)
