@@ -24,11 +24,25 @@ from dexora.server.engines.why import Call, Decision, NotReplayable, overlap
 
 ROWS = "https://datasets-server.huggingface.co/rows"
 QUESTIONS = 7405  # validation split of the "distractor" setting
-SEED = 0  # questions of earlier seeds were used to build the engine: see evals/README.md
+SEED = 1
 CHECKS = 3
 PROMPT = (
     "Answer the question from the context in at most five words, without explanation.\nContext:"
 )
+
+
+# Questions that were looked at while the engine was built. They never count as a result.
+DEVELOPMENT = {
+    index
+    for seed, count in ((0, 200), (101, 400))
+    for index in random.Random(seed).sample(range(QUESTIONS), count)
+}
+
+
+def questions(seed: int, count: int) -> list[int]:
+    """A fixed random sample, so nobody can pick the good ones."""
+    order = random.Random(seed).sample(range(QUESTIONS), count + len(DEVELOPMENT))
+    return [index for index in order if index not in DEVELOPMENT][:count]
 
 
 async def fetch(client: httpx.AsyncClient, index: int) -> dict:
@@ -194,7 +208,7 @@ async def main() -> None:
     args = parser.parse_args()
     params = {"temperature": 0.0, "max_tokens": 700, "reasoning_effort": args.effort}
     part, parts = map(int, args.shard.split("/"))
-    order = random.Random(args.seed).sample(range(QUESTIONS), args.cases)[part::parts]
+    order = questions(args.seed, args.cases)[part::parts]
     items = args.out.with_suffix(".items.json")
     done: dict[str, dict] = json.loads(items.read_text("utf-8")) if items.exists() else {}
     async with httpx.AsyncClient(timeout=30) as client:
