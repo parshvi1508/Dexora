@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
@@ -126,71 +127,51 @@ class TestBroadcastEnvelope:
 
 
 class TestDriftPublish:
-    @pytest.mark.asyncio
-    async def test_check_drift_publishes_alert(self) -> None:
-        from dexora.server.engines.drift import check_drift
+    @pytest.mark.parametrize(
+        ("drifting", "opened", "messages"),
+        [(True, "id", 1), (True, None, 0), (False, None, 0)],
+        ids=["new alert", "alert already open", "no drift"],
+    )
+    async def test_only_a_new_alert_is_published(
+        self, monkeypatch, drifting, opened, messages
+    ) -> None:
+        from dexora.server.engines import drift
 
-        mock_db = AsyncMock()
-        mock_db.fetchrow.return_value = {
-            "attribution_distribution": '{"distribution": [0.1, 0.1, 0.8], "length": 3}',
+        signal = {
+            "signal": "tools",
+            "baseline": {"a": 1},
+            "current": {"b": 1},
+            "current_runs": 20,
+            "kl_divergence": 0.9,
+            "drifting": drifting,
         }
-        mock_db.execute.return_value = None
+        monkeypatch.setattr(drift, "measure", AsyncMock(return_value=[signal]))
+        db, notify = AsyncMock(), AsyncMock()
+        db.fetchval.return_value = opened
+        await drift.check_drift(db, "agent", 0.15, "tenant-a", notify=notify)
+        assert notify.await_count == messages
+        if messages:
+            channel, data = notify.await_args.args
+            assert (channel, data["tenant_id"], data["agent_name"]) == (
+                "drift:alert",
+                "tenant-a",
+                "agent",
+            )
 
-        mock_redis = AsyncMock()
-        mock_redis.publish.return_value = 1
+    async def test_last_runs_of_a_quiet_agent_are_checked(self, monkeypatch) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
 
-        drifting, kl = await check_drift(
-            mock_db,
-            "test_agent",
-            [0.9, 0.05, 0.05],
-            threshold=0.01,
-            redis=mock_redis,
-        )
-        assert drifting is True
-        mock_redis.publish.assert_called_once()
-        call_args = mock_redis.publish.call_args
-        assert call_args[0][0] == "drift:alert"
-        payload = call_args[0][1]
-        assert payload["agent_name"] == "test_agent"
-        assert "kl_divergence" in payload
-        assert "threshold" in payload
-        assert "triggered_at" in payload
+        from dexora.server.api import traces
 
-    @pytest.mark.asyncio
-    async def test_check_drift_no_publish_when_not_drifting(self) -> None:
-        from dexora.server.engines.drift import check_drift
-
-        mock_db = AsyncMock()
-        mock_db.fetchrow.return_value = {
-            "attribution_distribution": '{"distribution": [0.33, 0.33, 0.34], "length": 3}',
-        }
-
-        mock_redis = AsyncMock()
-
-        drifting, kl = await check_drift(
-            mock_db,
-            "test_agent",
-            [0.33, 0.33, 0.34],
-            threshold=1.0,
-            redis=mock_redis,
-        )
-        assert drifting is False
-        mock_redis.publish.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_check_drift_no_redis_ok(self) -> None:
-        from dexora.server.engines.drift import check_drift
-
-        mock_db = AsyncMock()
-        mock_db.fetchrow.return_value = {
-            "attribution_distribution": '{"distribution": [0.1, 0.1, 0.8], "length": 3}',
-        }
-        mock_db.execute.return_value = None
-
-        drifting, kl = await check_drift(
-            mock_db,
-            "test_agent",
-            [0.9, 0.05, 0.05],
-            threshold=0.01,
-        )
-        assert drifting is True
+        monkeypatch.setattr(traces, "DRIFT_EVERY_SECONDS", 0.05)
+        monkeypatch.setattr(traces, "_deps", lambda _: (None, None))
+        monkeypatch.setattr(traces, "check_drift", MagicMock())
+        traces._drift_next.clear()
+        runner = MagicMock()
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(task_runner=runner)))
+        for _ in range(5):
+            traces._watch_drift(request, "agent", "default")
+        assert runner.submit.call_count == 1
+        await asyncio.sleep(0.15)
+        assert runner.submit.call_count == 2

@@ -1,7 +1,7 @@
-"""Background trace processor: runs XAI + drift for ingested traces.
+"""Background trace processor: explains steps of ingested traces.
 
 Heuristic per spec 07: auto-attribute failed traces, traces with >3 tool calls,
-and random 10% sample. Always updates drift detector.
+and random 10% sample.
 Failures → retry with exponential backoff → dead-letter queue after max retries.
 DLQ auto-purge: tasks older than 7 days removed by background sweep.
 """
@@ -20,9 +20,8 @@ import orjson
 from dexora.server.core.blob import BlobStore
 from dexora.server.core.config import settings
 from dexora.server.core.db import DatabasePool
-from dexora.server.core.jsonsafe import loads
 from dexora.server.core.redis import RedisClient, attribution_key
-from dexora.server.core.tasks import TaskRunner
+from dexora.server.core.tasks import TaskRunner, retry
 
 log = logging.getLogger(__name__)
 
@@ -34,7 +33,7 @@ BASE_DELAY = 1.0
 
 TRACE_STREAM = "dexora:stream:trace:new"
 TRACE_GROUP = "dexora:trace-processors"
-STREAM_BLOCK_MS = 5000
+STREAM_BLOCK_MS = 25_000  # an entry ends the wait; a hosted Redis counts every empty read
 # An entry read this long ago and still not acknowledged belongs to a worker that died.
 CLAIM_IDLE_MS = 15 * 60 * 1000
 CLAIM_EVERY_SECONDS = 60
@@ -42,15 +41,7 @@ MAX_LOCAL_JOBS = 1000
 
 
 async def _with_retry(coro_fn, max_retries: int = MAX_RETRIES, base_delay: float = BASE_DELAY):
-    for attempt in range(max_retries + 1):
-        try:
-            return await coro_fn()
-        except Exception as e:
-            if attempt == max_retries:
-                raise
-            delay = base_delay * (2**attempt)
-            log.warning("retry attempt %d/%d: %s (wait %.1fs)", attempt + 1, max_retries, e, delay)
-            await asyncio.sleep(delay)
+    return await retry(max_retries, base_delay)(coro_fn)()
 
 
 def _should_attribute(trace_row: dict) -> bool:
@@ -82,61 +73,26 @@ async def _process_trace(
     }
 
     if _should_attribute(trace_data):
-        spans = await db.fetch(
-            """SELECT id FROM spans
-               WHERE trace_id=$1 AND (payload_url IS NOT NULL
-                 OR (input_data IS NOT NULL AND output_data IS NOT NULL))""",
+        from dexora.server.engines.why import compute_attribution
+
+        # One step per run: an explanation repeats the call fifteen times or more.
+        span_id = await db.fetchval(
+            """SELECT id FROM spans WHERE trace_id=$1 AND span_type='llm_call'
+               ORDER BY started_at DESC, id DESC LIMIT 1""",
             row["id"],
         )
-        from dexora.server.engines.xai import compute_attribution
-
-        for span_row in spans:
-            try:
-                result = await _with_retry(
-                    lambda sid=span_row["id"]: compute_attribution(
-                        db=db,
-                        span_id=sid,
-                        method=settings.xai_default_method,
-                        blob=blob,
-                    )
-                )
-                if result:
-                    await redis.delete(attribution_key(row["tenant_id"], span_row["id"]))
-                    await redis.publish(
-                        "attribution:ready", {**result, "tenant_id": row["tenant_id"]}
-                    )
-            except Exception as exc:
-                log.error("attribution failed for span %s: %s", span_row["id"], exc)
-                await _push_dlq(
-                    redis,
-                    "attribution",
-                    {"span_id": str(span_row["id"]), "trace_id": trace_id},
-                    str(exc),
-                )
-
-    try:
-        attr_rows = await db.fetch(
-            """SELECT a.scores FROM attributions a
-               JOIN spans s ON a.span_id=s.id
-               WHERE s.trace_id=$1""",
-            row["id"],
-        )
-        # The baseline is per attribution, so compare each one alone, never joined together.
-        for ar in attr_rows:
-            scores = loads(ar["scores"]) or []
-            if scores:
-                from dexora.server.engines.drift import check_drift
-
-                await check_drift(
-                    db,
-                    row["agent_name"],
-                    scores,
-                    settings.drift_kl_threshold,
-                    redis=redis,
-                    tenant_id=row["tenant_id"],
-                )
-    except Exception as exc:
-        log.error("drift check failed for trace %s: %s", trace_id, exc)
+        if span_id is None:
+            return
+        try:
+            result = await _with_retry(lambda: compute_attribution(db, span_id, blob=blob))
+            if result:
+                await redis.delete(attribution_key(row["tenant_id"], span_id))
+                await redis.publish("attribution:ready", {**result, "tenant_id": row["tenant_id"]})
+        except Exception as exc:
+            log.error("attribution failed for span %s: %s", span_id, exc)
+            await _push_dlq(
+                redis, "attribution", {"span_id": str(span_id), "trace_id": trace_id}, str(exc)
+            )
 
 
 async def _push_dlq(

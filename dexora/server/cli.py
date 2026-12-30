@@ -7,7 +7,12 @@ import asyncio
 import sys
 from uuid import UUID
 
-from dexora.server.core.auth import DEFAULT_TENANT, create_api_key
+from dexora.server.core.auth import (
+    DEFAULT_TENANT,
+    create_api_key,
+    list_api_keys,
+    revoke_api_key,
+)
 from dexora.server.core.config import settings
 from dexora.server.core.db import DatabasePool
 
@@ -36,10 +41,7 @@ async def _list_keys() -> int:
         print("error: cannot connect to DATABASE_URL", file=sys.stderr)
         return 1
     try:
-        rows = await db.fetch(
-            """SELECT id, scope, tenant_id, name, last_used_at, revoked_at
-               FROM api_keys ORDER BY tenant_id, created_at"""
-        )
+        rows = await list_api_keys(db)
     finally:
         await db.disconnect()
     for r in rows:
@@ -58,11 +60,7 @@ async def _revoke_key(key_id: UUID) -> int:
         print("error: cannot connect to DATABASE_URL", file=sys.stderr)
         return 1
     try:
-        name = await db.fetchval(
-            """UPDATE api_keys SET revoked_at=now()
-               WHERE id=$1 AND revoked_at IS NULL RETURNING name""",
-            key_id,
-        )
+        name = await revoke_api_key(db, key_id)
     finally:
         await db.disconnect()
     if name is None:
@@ -86,11 +84,16 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list-keys", help="list API keys (never shows the key itself)")
     rk = sub.add_parser("revoke-key", help="revoke an API key by id")
     rk.add_argument("id", type=UUID)
+    sub.add_parser("mcp", help="serve Dexora to a coding agent over MCP (stdio)")
     args = parser.parse_args(argv)
     if args.cmd == "create-key":
         return asyncio.run(_create_key(args.scope, args.name, args.tenant))
     if args.cmd == "list-keys":
         return asyncio.run(_list_keys())
+    if args.cmd == "mcp":
+        from dexora.mcp_server import run
+
+        return run()
     return asyncio.run(_revoke_key(args.id))
 
 

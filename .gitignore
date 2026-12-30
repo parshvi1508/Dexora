@@ -4,6 +4,9 @@
 !.env.example
 !.env.production.example
 kaggle_token.txt
+.kaggle/
+kaggle.json
+access_token
 *.key
 *.pem
 

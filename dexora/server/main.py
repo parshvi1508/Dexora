@@ -116,6 +116,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from dexora.server.engines.xai import _llm as xai_llm
 
     await xai_llm.close()
+    from dexora.server.engines.why import _llm as why_llm
+
+    await why_llm.close()
     from dexora.server.engines.faithfulness import close_judge
 
     await close_judge()
@@ -215,12 +218,14 @@ def create_app() -> FastAPI:
     from dexora.server.api.checks import router as checks_router
     from dexora.server.api.drift import router as drift_router
     from dexora.server.api.kaggle import router as kaggle_router
+    from dexora.server.api.keys import router as keys_router
     from dexora.server.api.observability import router as observability_router
     from dexora.server.api.replay import router as replay_router
     from dexora.server.api.router import router as inference_router
     from dexora.server.api.traces import router as traces_router
 
     app.include_router(checks_router, prefix="/api/v1", tags=["checks"])
+    app.include_router(keys_router, prefix="/api/v1", tags=["keys"])
     app.include_router(kaggle_router, prefix="/api/v1", tags=["kaggle"])
     app.include_router(traces_router, prefix="/api/v1", tags=["traces"])
     app.include_router(attr_router, prefix="/api/v1", tags=["attributions"])

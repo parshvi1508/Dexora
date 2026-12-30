@@ -1,5 +1,7 @@
-"""XAI Attribution Engine. Strategy pattern: perturbation + attention paths.
-Semaphore-bounded concurrent computation per SPEC 02/06.
+"""Text-level perturbation (SPEC 06) and the memory influence score (ADR-022).
+
+The product explains steps with engines/why.py, which repeats the recorded call on its own model.
+The engines here mask plain text and run it on XAI_LLM_MODEL. The synthetic suite uses them.
 
 Perturbation: mask-each-segment, re-run LLM, compare outputs via SequenceMatcher.
 Optimizations: concurrent via asyncio.gather, skip <10-token segments, early exit,
@@ -13,20 +15,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
-import orjson
-
-from dexora.server.core.blob import BlobStore
-from dexora.server.core.config import settings
 from dexora.server.core.db import DatabasePool
 from dexora.server.engines.llm_client import BaseLLMClient, create_client
 
 log = logging.getLogger(__name__)
-_sem = asyncio.Semaphore(settings.xai_max_concurrent)
 
 MIN_SEGMENT_TOKENS = 10
 EARLY_EXIT_THRESHOLD = 0.9
@@ -291,76 +287,6 @@ class AttentionEngine(AttributionEngine):
         return result
 
 
-async def compute_counterfactual(
-    db: DatabasePool,
-    span_id: uuid.UUID,
-    remove_segment_index: int,
-    blob: BlobStore | None = None,
-) -> dict | None:
-    """Counterfactual replay: remove a specific segment, re-run LLM, return delta."""
-    if not _llm.available:
-        return {"error": "XAI_LLM_API_KEY not configured"}
-    try:
-        texts = await _span_texts(db, blob, span_id)
-        if texts is None:
-            return None
-        input_text, original_output = texts
-
-        engine = PerturbationEngine()
-        segs = engine._segment(input_text, settings.xai_max_segments)
-        if remove_segment_index < 0 or remove_segment_index >= len(segs):
-            return {
-                "error": f"segment index {remove_segment_index} out of range (0-{len(segs) - 1})"
-            }
-
-        seg = segs[remove_segment_index]
-        counterfactual_input = input_text[: seg.start] + input_text[seg.end :]
-        counterfactual_output = await _llm.generate(counterfactual_input)
-
-        similarity = _text_similarity(original_output, counterfactual_output)
-        return {
-            "span_id": str(span_id),
-            "removed_segment": {
-                "text": seg.text,
-                "index": remove_segment_index,
-                "label": seg.label,
-            },
-            "original_output": original_output[:500],
-            "counterfactual_output": counterfactual_output[:500],
-            "similarity": round(similarity, 4),
-            "impact": round(1.0 - similarity, 4),
-        }
-    except Exception as exc:
-        log.error("counterfactual failed span=%s: %s", span_id, exc)
-        return {"error": str(exc)}
-
-
-async def _span_texts(
-    db: DatabasePool, blob: BlobStore | None, span_id: uuid.UUID
-) -> tuple[str, str] | None:
-    """Input and output of a span, also when they were moved to blob storage."""
-    row = await db.fetchrow(
-        "SELECT input_data,output_data,payload_url,payload_inline FROM spans WHERE id=$1", span_id
-    )
-    if not row:
-        return None
-    data = {"input": row["input_data"], "output": row["output_data"]}
-    if row.get("payload_url") and not row.get("payload_inline"):
-        if blob is None or not blob.available:
-            raise RuntimeError("the span payload is in blob storage, which is not configured")
-        data = await blob.get_payload(row["payload_url"])
-    return _load_field(data.get("input")), _load_field(data.get("output"))
-
-
-def _load_field(val: object) -> str:
-    if isinstance(val, (str, bytes)):
-        try:
-            val = orjson.loads(val)
-        except Exception:
-            return str(val)[:5000]
-    return orjson.dumps(val).decode() if val else ""
-
-
 def compute_memory_influence(
     attribution: AttributionOutput,
     retrieved_labels: set[str] | None = None,
@@ -396,53 +322,3 @@ def get_engine(method: str, db: DatabasePool | None = None) -> AttributionEngine
     if method == "attention" and db:
         return AttentionEngine(db)
     return PerturbationEngine()
-
-
-async def compute_attribution(
-    db: DatabasePool,
-    span_id: uuid.UUID,
-    method: str = "perturbation",
-    max_segments: int = 100,
-    blob: BlobStore | None = None,
-) -> dict | None:
-    """Compute and store one attribution. None means the span does not exist; errors raise."""
-    async with _sem:
-        texts = await _span_texts(db, blob, span_id)
-        if texts is None:
-            return None
-
-        engine = get_engine(method, db)
-        result = await engine.compute(*texts, max_segments)
-
-        attr_id = uuid.uuid4()
-        await db.execute(
-            """INSERT INTO attributions (id,span_id,method,input_segments,scores,confidence)
-               VALUES ($1,$2,$3,$4,$5,$6)""",
-            attr_id,
-            span_id,
-            result.method,
-            orjson.dumps(
-                [
-                    {
-                        "text": s.text,
-                        "start": s.start,
-                        "end": s.end,
-                        "label": s.label,
-                        "flags": result.flags,  # no flags column; the UI needs these
-                    }
-                    for s in result.segments
-                ]
-            ).decode(),
-            orjson.dumps(result.scores).decode(),
-            result.confidence,
-        )
-        log.info(
-            "attribution span=%s segs=%d flags=%s", span_id, len(result.segments), result.flags
-        )
-        return {
-            "id": str(attr_id),
-            "span_id": str(span_id),
-            "method": result.method,
-            "confidence": result.confidence,
-            "flags": result.flags,
-        }

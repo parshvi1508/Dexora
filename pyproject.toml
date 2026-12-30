@@ -5,12 +5,12 @@ build-backend = "hatchling.build"
 [project]
 name = "dexora"
 dynamic = ["version"]
-description = "Shows which claims in a RAG answer the retrieved documents do not support"
+description = "Shows why an AI agent chose a tool or an answer, by repeating the call without parts of its prompt"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 authors = [{ name = "Parshvi Jain" }]
-keywords = ["rag", "hallucination", "llm", "tracing", "evaluation"]
+keywords = ["agents", "llm", "tracing", "observability", "explainability", "mcp"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -43,8 +43,11 @@ otel = [
 langchain = [
     "langchain-core>=0.3.0",
 ]
+mcp = [
+    "mcp>=2.0.0",
+]
 dev = [
-    "dexora[server,langchain,otel]",
+    "dexora[server,langchain,otel,mcp]",
     "langgraph>=0.2.0",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.24.0",
@@ -89,6 +92,7 @@ ignore = ["N818"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["E501"]
+"evals/causes.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.11"

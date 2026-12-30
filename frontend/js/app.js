@@ -3,10 +3,12 @@ import { attributionReady, loadAttribution, resetAttribution } from './attributi
 import { loadCheckDetail, loadChecks, refreshChecks, resetChecks, setCheckAgent } from './checks.js';
 import { initParticles, toast } from './components.js';
 import { byId, num, show } from './dom.js';
+import { loadDrift, resetDrift } from './drift.js';
 import { loadHealth } from './health.js';
+import { loadKeys, resetKeys } from './keys.js';
 import { getCurrentView, handleRoute, leavePage, register } from './router.js';
 import { resetTry } from './try.js';
-import { loadTraceDetail, loadTraces, refreshTraces, resetTraces, setTraceAgent } from './traces.js';
+import { loadTraceDetail, loadTraces, refreshTraces, resetTraces, setTraceFilter } from './traces.js';
 
 const KEY_FORMAT = /^dxr_[\x21-\x7e]+$/;
 const REFUSED = {
@@ -15,12 +17,15 @@ const REFUSED = {
 };
 
 // ── Routes ──
-register('#/', 'view-checks', 'checks', () => { loadChecks(); updateHeroStats(); });
+register('#/', 'view-traces', 'traces', () => { loadTraces(); updateHeroStats(); });
+register('#/checks', 'view-checks', 'checks', () => loadChecks());
 register('#/checks/:id', 'view-check', 'checks', (p) => loadCheckDetail(p.id));
 register('#/try', 'view-try', 'try', () => {});
-register('#/traces', 'view-traces', 'traces', () => loadTraces());
+register('#/traces', 'view-traces', 'traces', () => { loadTraces(); updateHeroStats(); });
+register('#/drift', 'view-drift', 'drift', () => loadDrift());
 register('#/traces/:id', 'view-detail', 'traces', (p) => loadTraceDetail(p.id));
 register('#/attribution/:id', 'view-attribution', 'traces', (p) => loadAttribution(p.id));
+register('#/keys', 'view-keys', 'keys', () => loadKeys());
 register('#/health', 'view-health', 'health', () => loadHealth());
 window.addEventListener('hashchange', () => { if (api.getApiKey()) handleRoute(); });
 
@@ -30,8 +35,9 @@ function lock(message = '') {
   api.disconnectWs();
   leavePage();
   // Leave nothing readable behind for the next person at this browser.
-  [resetChecks, resetTraces, resetAttribution, resetTry].forEach((reset) => reset());
+  [resetChecks, resetTraces, resetAttribution, resetTry, resetDrift, resetKeys].forEach((reset) => reset());
   for (const id of ['filter-check-agent', 'filter-trace-agent']) byId(id).value = '';
+  byId('filter-trace-failed').checked = false;
   document.querySelectorAll('dialog').forEach((d) => d.close());
   document.body.classList.add('locked');
   byId('key-input').value = '';
@@ -103,7 +109,8 @@ function bindFilter(formId, inputId, apply) {
   });
 }
 bindFilter('check-filter-form', 'filter-check-agent', setCheckAgent);
-bindFilter('trace-filter-form', 'filter-trace-agent', setTraceAgent);
+bindFilter('trace-filter-form', 'filter-trace-agent', (name) => setTraceFilter(name, byId('filter-trace-failed').checked));
+byId('filter-trace-failed').addEventListener('change', () => byId('trace-filter-form').requestSubmit());
 
 api.onWsEvent((msg) => {
   const event = msg?.event;
@@ -114,6 +121,10 @@ api.onWsEvent((msg) => {
   if (event === 'check:ready' && msg.data?.verdict === 'unsupported') {
     toast('An answer has claims its documents do not support', 'warning');
   }
+  if (event === 'drift:alert') {
+    toast(`${msg.data?.agent_name} behaves differently from its baseline`, 'warning');
+    if (getCurrentView() === 'view-drift') loadDrift();
+  }
   if (event === 'attribution:ready' && getCurrentView() === 'view-attribution') {
     attributionReady(msg.data?.span_id);
   }
@@ -123,9 +134,11 @@ function updateHeroStats() {
   api.getHealth()
     .then((health) => { byId('hero-status').textContent = health.status === 'healthy' ? 'Healthy' : 'Degraded'; })
     .catch(() => { byId('hero-status').textContent = 'Offline'; });
-  api.listTraces({ limit: 1 })
-    .then((data) => { byId('hero-trace-count').textContent = num(data.total).toLocaleString(); })
-    .catch(() => {});
+  for (const [id, filter] of [['hero-trace-count', {}], ['hero-failed-count', { status: 'failed' }]]) {
+    api.listTraces({ limit: 1, ...filter })
+      .then((data) => { byId(id).textContent = num(data.total).toLocaleString(); })
+      .catch(() => {});
+  }
 }
 
 // ── Boot ──

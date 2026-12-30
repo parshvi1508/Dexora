@@ -74,7 +74,7 @@ class TestDurabilityAcrossCrash:
             )
             try:
                 await asyncio.wait_for(_until(lambda: processed_ids), timeout=5)
-                await asyncio.sleep(0.2)  # time to acknowledge, or to wrongly start it again
+                await asyncio.sleep(1)  # time to acknowledge, or to wrongly start it again
             finally:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)

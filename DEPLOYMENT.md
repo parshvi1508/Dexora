@@ -28,7 +28,7 @@ Render runs the server, which is the API and the web page together. Neon stores 
    ```bash
    python -c "import secrets; print('dxr_' + secrets.token_urlsafe(32))"
    ```
-3. **Service.** In the [Render dashboard](https://dashboard.render.com), choose **New > Blueprint** and pick this repository. Render reads `render.yaml` and asks for `DATABASE_URL`, `DEXORA_ADMIN_KEY` and `JUDGE_API_KEY` (a [Groq](https://console.groq.com/keys) key). Set `region` in `render.yaml` close to your database first. `REDIS_URL` stays empty. To use an Upstash database anyway, paste its `rediss://` URL there; the only gain is the cache.
+3. **Service.** In the [Render dashboard](https://dashboard.render.com), choose **New > Blueprint** and pick this repository. Render reads `render.yaml` and asks for `DATABASE_URL`, `DEXORA_ADMIN_KEY`, `XAI_LLM_API_KEY` (for Why?) and `JUDGE_API_KEY` (a [Groq](https://console.groq.com/keys) key). Set `region` in `render.yaml` close to your database first. `REDIS_URL` stays empty. To use an Upstash database anyway, paste its `rediss://` URL there, with the password in it or in `REDIS_PASSWORD`; the only gain is the cache.
 4. **Check.** Open `https://YOUR-SERVICE.onrender.com` and enter the admin key. Then create an ingest key, as shown under [Check it](#check-it).
 
 While the service sleeps, checks that are still waiting do not run. They continue when it wakes. A long-running app keeps retrying its traces, but a short script can exit before the service is awake and lose them: open the site once before you run such a script.

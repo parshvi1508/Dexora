@@ -209,7 +209,8 @@ class TestEveryEndpoint:
         for method, path, body in (
             ("POST", f"traces/{tid}/check", None),
             ("POST", "attribution/compute", {"span_id": sid}),
-            ("POST", "attribution/counterfactual", {"span_id": sid, "remove_segment_index": 0}),
+            ("POST", "attribution/counterfactual", {"span_id": sid, "remove_parts": [0]}),
+            ("POST", f"spans/{sid}/try-model", {"model": "m"}),
             ("DELETE", f"traces/{tid}", None),
         ):
             resp = await client.request(method, f"/api/v1/{path}", json=body, headers=b)
@@ -224,29 +225,47 @@ class TestEveryEndpoint:
     async def test_drift_of_the_same_agent_name(self, app, client, keys) -> None:
         from dexora.server.engines.drift import check_drift, compute_baseline
 
-        a, b, _, sid = keys
-        items = [{"span_id": sid, "labels": ["x", "y"], "scores": [0.9, 0.1]}] * 10
-        await client.post("/api/v1/attributions/import", json={"attributions": items}, headers=a)
+        a, b, _, _ = keys
+        db = app.state.db
+
+        async def runs(tool: str, count: int) -> None:
+            for _ in range(count):
+                trace = _make_trace("shared_name")
+                trace["spans"] = [
+                    trace["spans"][0]
+                    | {"id": str(uuid4()), "span_type": "tool_call", "name": tool}
+                ]
+                await client.post("/api/v1/traces/ingest", json=trace, headers=a)
+
+        await runs("search", 12)
         body = {"agent_name": "shared_name", "min_samples": 10}
         refused = await client.post("/api/v1/drift/baseline", json=body, headers=b)
-        assert refused.status_code == 409 and refused.json()["error"]["detail"]["available"] == 0
+        assert refused.status_code == 409
         assert (
             await client.post("/api/v1/drift/baseline", json=body, headers=a)
         ).status_code == 201
+        await compute_baseline(db, "shared_name", 10, tenant_id="tenant-a")  # updates
 
-        db = app.state.db
-        for _ in range(2):  # the second one updates
-            await compute_baseline(db, "shared_name", 10, tenant_id="tenant-a")
-        assert await check_drift(db, "shared_name", [0.0, 1.0], tenant_id="tenant-b") == (
-            False,
-            None,
-        )
-        drifting, _ = await check_drift(db, "shared_name", [0.0, 1.0], tenant_id="tenant-a")
-        assert drifting
+        await runs("search", 10)
+        (same,) = await check_drift(db, "shared_name", tenant_id="tenant-a")
+        assert (same["drifting"], same["current_runs"]) == (False, 10)
+        await runs("delete_account", 20)
+        assert await check_drift(db, "shared_name", tenant_id="tenant-b") == []
+        for _ in range(2):  # one alert, however often it is checked
+            (changed,) = await check_drift(db, "shared_name", tenant_id="tenant-a")
+            assert changed["drifting"]
+        status = (await client.get("/api/v1/drift/shared_name", headers=a)).json()
+        assert len(status["active_alerts"]) == 1
+        agents = (await client.get("/api/v1/drift", headers=b)).json()["agents"]
+        assert "shared_name" not in [x["agent_name"] for x in agents]
         status_a = (await client.get("/api/v1/drift/shared_name", headers=a)).json()
         status_b = (await client.get("/api/v1/drift/shared_name", headers=b)).json()
         assert (status_a["is_drifting"], status_b["is_drifting"]) == (True, False)
         assert (status_a["has_baseline"], status_b["has_baseline"]) == (True, False)
+        await runs("search", 20)
+        await check_drift(db, "shared_name", tenant_id="tenant-a")
+        status = (await client.get("/api/v1/drift/shared_name", headers=a)).json()
+        assert status["active_alerts"] == []  # the behaviour is back, so the alert closed
 
     async def test_server_wide_data_is_for_the_operator(self, client, make_api_key) -> None:
         tenant = {"X-API-Key": await make_api_key("admin", "tenant-a")}

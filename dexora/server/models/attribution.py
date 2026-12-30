@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Annotated
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -16,14 +17,13 @@ class AttributionResult(BaseModel):
     scores: list[float]
     computed_at: datetime
     confidence: float | None
+    details: dict = {}
 
 
 class AttributionRequest(BaseModel):
     span_id: UUID
-    method: str = "perturbation"
-    max_segments: int = Field(default=100, ge=1, le=500)
 
 
 class CounterfactualRequest(BaseModel):
     span_id: UUID
-    remove_segment_index: int = Field(ge=0)
+    remove_parts: list[Annotated[int, Field(ge=0)]] = Field(min_length=1, max_length=50)

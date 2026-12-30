@@ -1,7 +1,12 @@
-"""In-memory sliding window rate limiter. Bounded key count, deque for O(1) popleft."""
+"""In-memory sliding window rate limiter. Bounded key count, deque for O(1) popleft.
+
+A key that was accepted before has its own budget, so that one team cannot use up the requests of
+others behind the same proxy. Everything else, also an unknown key, counts against its address.
+"""
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 from collections import deque
@@ -13,7 +18,7 @@ log = logging.getLogger(__name__)
 
 
 class RateLimiter:
-    __slots__ = ("_rpm", "_window", "_hits", "_max_keys", "_ingest_rpm", "_trust_proxy")
+    __slots__ = ("_rpm", "_window", "_hits", "_max_keys", "_ingest_rpm", "_trust_proxy", "_known")
 
     def __init__(
         self,
@@ -28,6 +33,7 @@ class RateLimiter:
         self._window = 60.0
         self._hits: dict[str, deque[float]] = {}
         self._max_keys = max_keys
+        self._known: set[str] = set()  # budgets of accepted keys
 
     def _client_key(self, request: Request) -> str:
         forwarded = request.headers.get("x-forwarded-for")
@@ -60,7 +66,10 @@ class RateLimiter:
 
         ingest = path == "/api/v1/traces/ingest"
         limit = self._ingest_rpm if ingest else self._rpm
-        key = self._client_key(request) + ("|ingest" if ingest else "")
+        client = self._client_key(request)
+        api_key = request.headers.get("x-api-key", "")
+        own = f"{client}|{hashlib.sha256(api_key.encode()).hexdigest()[:16]}" if api_key else ""
+        key = (own if own in self._known else client) + ("|ingest" if ingest else "")
         now = time.monotonic()
         self._prune(key, now)
 
@@ -91,6 +100,12 @@ class RateLimiter:
         self._hits[key].append(now)
 
         response = await call_next(request)
+        if own and getattr(request.state, "key_accepted", False):
+            if len(self._known) >= self._max_keys:
+                self._known.clear()
+            self._known.add(own)
+        elif response.status_code == 401:
+            self._known.discard(own)
         remaining = limit - len(self._hits.get(key, []))
         response.headers["X-RateLimit-Limit"] = str(limit)
         response.headers["X-RateLimit-Remaining"] = str(max(0, remaining))

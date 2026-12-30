@@ -27,6 +27,12 @@ class TaskRunner:
     def active_count(self) -> int:
         return sum(1 for t in self._tasks.values() if t["status"] == "running")
 
+    def running(self, prefix: str) -> int:
+        """How many running tasks have a name that starts like this."""
+        return sum(
+            t["status"] == "running" and t["name"].startswith(prefix) for t in self._tasks.values()
+        )
+
     def submit(self, name: str, coro: Coroutine) -> str:
         tid = uuid.uuid4().hex[:12]
         rec: dict[str, Any] = {
@@ -96,7 +102,11 @@ def retry(max_retries: int = 3, backoff: float = 1.0, on: tuple = (Exception,)) 
                 except on as exc:
                     last = exc
                     if attempt < max_retries:
-                        await asyncio.sleep(backoff * (2**attempt))
+                        wait = backoff * 2**attempt
+                        log.warning(
+                            "retry %d/%d in %.1fs: %s", attempt + 1, max_retries, wait, exc
+                        )
+                        await asyncio.sleep(wait)
             raise last  # type: ignore[misc]
 
         return wrap

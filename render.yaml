@@ -20,6 +20,8 @@ services:
         sync: false
       - key: JUDGE_API_KEY
         sync: false
+      - key: XAI_LLM_API_KEY # for Why?. XAI_LLM_API_URL (default Groq) must serve your agent's model
+        sync: false
       # Questions, documents and answers are sent to JUDGE_API_URL. Set to false to only store traces.
       - key: JUDGE_ENABLED
         value: "true"

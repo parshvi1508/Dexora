@@ -11,6 +11,13 @@ def main() -> int:
 
         print(__version__)
         return 0
+    if sys.argv[1:] == ["mcp"]:
+        try:
+            from dexora.mcp_server import run
+        except ModuleNotFoundError as exc:
+            print(f'error: {exc.name} is missing. Run: pip install "dexora[mcp]"', file=sys.stderr)
+            return 1
+        return run()
     try:
         from dexora.server.cli import main as server_main
     except ModuleNotFoundError as exc:

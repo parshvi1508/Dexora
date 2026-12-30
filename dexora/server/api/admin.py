@@ -65,7 +65,7 @@ async def retry_dlq(
             if task_type == "attribution":
                 import uuid
 
-                from dexora.server.engines.xai import compute_attribution
+                from dexora.server.engines.why import compute_attribution
 
                 span_id = uuid.UUID(payload["span_id"])
                 result = await compute_attribution(

@@ -13,6 +13,8 @@ from dexora.server.core.config import Settings
 
 log = logging.getLogger(__name__)
 
+# Longer than the longest blocking read: redis-py 8 otherwise gives up on it after 5 seconds.
+SOCKET_TIMEOUT = 35.0
 STREAM_MAX_LENGTH = 10_000  # old entries are trimmed, so the free tier cannot fill up
 
 
@@ -49,10 +51,21 @@ class RedisClient:
     async def connect(self, retries: int = 3, backoff: float = 1.0) -> bool:
         if not self.enabled:
             return False
+        options: dict[str, Any] = {"decode_responses": True, "socket_timeout": SOCKET_TIMEOUT}
         for attempt in range(retries + 1):
-            client = aioredis.from_url(self._settings.redis_url, decode_responses=True)
+            client = aioredis.from_url(self._settings.redis_url, **options)
             try:
-                await client.ping()
+                try:
+                    await client.ping()
+                except aioredis.RedisError as exc:
+                    # Upstash shows the address and the password apart, so they arrive apart.
+                    password = self._settings.redis_password
+                    if not password or "authentication required" not in str(exc).lower():
+                        raise
+                    await client.aclose()
+                    options["password"] = password
+                    client = aioredis.from_url(self._settings.redis_url, **options)
+                    await client.ping()
                 self._client = client  # only now: `available` must mean it answered
                 log.info("redis connected")
                 return True

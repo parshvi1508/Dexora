@@ -1,4 +1,4 @@
-"""Dexora: shows which claims in a RAG answer the retrieved documents do not support."""
+"""Dexora: records AI agents, so that the server can show why one chose a tool or an answer."""
 
 from dexora.sdk import DexoraClient, get_client, init, log_rag, trace
 

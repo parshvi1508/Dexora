@@ -84,7 +84,6 @@ const list = pagedList({
       box.replaceChildren(errorState(`Could not load checks: ${detail.message}`, () => loadChecks()));
     } else {
       counts = detail.counts && typeof detail.counts === 'object' ? detail.counts : {};
-      byId('hero-flagged-count').textContent = num(counts.unsupported).toLocaleString();
       renderFilters();
       byId('judge-banner').replaceChildren(...(detail.judge_enabled === false ? [judgeOffNotice()] : []));
       box.replaceChildren(...(detail.count ? [] : [emptyState()]));
@@ -136,7 +135,7 @@ function checkRow(check) {
   const score = scoreText(check);
   return h('li', {}, h('a', {
     class: `check-row${isFlagged ? ' check-row-flagged' : ''}`,
-    href: isUuid(check.trace_id) ? `#/checks/${check.trace_id}` : '#/',
+    href: isUuid(check.trace_id) ? `#/checks/${check.trace_id}` : '#/checks',
   },
   h('span', { class: 'check-row-head' },
     checkBadge(check),
@@ -171,6 +170,23 @@ function judgeOffNotice() {
     h('details', {}, h('summary', {}, 'How to turn it on'), enableJudgeSteps()));
 }
 
+/** How to connect an app. Shown wherever there is nothing yet. */
+export function connectSteps() {
+  return h('ol', {},
+    h('li', {}, h('p', {}, 'Create an ingest key on the ', h('a', { href: '#/keys' }, 'Keys'), ' page.')),
+    h('li', {}, h('p', {}, 'Install the SDK in your app:'), codeBlock('pip install "dexora[langchain]"')),
+    h('li', {}, h('p', {}, 'Add the handler to your LangChain or LangGraph agent:'), codeBlock(agentSnippet())));
+}
+
+function agentSnippet() {
+  return `from dexora import init
+from dexora.sdk.adapters.langchain import DexoraCallbackHandler
+
+init(endpoint="${api.API_ORIGIN}", api_key="dxr_YOUR_INGEST_KEY", agent_name="myagent")
+
+agent.invoke(inputs, config={"callbacks": [DexoraCallbackHandler()]})`;
+}
+
 function emptyState() {
   if (filter !== FILTERS[0] || agentName) {
     return h('div', { class: 'empty-state' },
@@ -182,19 +198,10 @@ function emptyState() {
   }
   return h('div', { class: 'onboarding' },
     h('p', {}, 'No app yet? ', h('a', { href: '#/try' }, 'Paste an answer and its documents'), ' to see what a check does.'),
-    h('h2', {}, 'Send your first trace'),
-    h('p', {}, 'Checks appear here once a trace has retrieved documents and an answer.'),
-    h('ol', {},
-      IS_LOCAL
-        ? h('li', {}, h('p', {}, 'Create an ingest key (run this where Dexora runs):'),
-          codeBlock('docker compose exec api python -m dexora.server.cli create-key --scope ingest --name myapp'))
-        : h('li', {}, h('p', {}, 'Create an ingest key. Run this on your machine, with ', h('code', {}, 'DATABASE_URL'), ' set to this server\'s database:'),
-          codeBlock('pip install "dexora[server]"\ndexora create-key --scope ingest --name myapp')),
-      h('li', {}, h('p', {}, 'Install the SDK in your app:'),
-        codeBlock('pip install dexora')),
-      h('li', {}, h('p', {}, 'Send a question, its documents and the answer:'),
-        codeBlock(firstTraceSnippet()))),
-    h('p', { class: 'empty-hint' }, 'Already sent one? Look under ', h('a', { href: '#/traces' }, 'Traces'), '.'));
+    h('h2', {}, 'Send an answer to check'),
+    h('p', {}, 'Runs that retrieved documents are checked by themselves. Without a framework, send one like this:'),
+    codeBlock(firstTraceSnippet()),
+    h('p', { class: 'empty-hint' }, 'Already sent one? Look under ', h('a', { href: '#/' }, 'Runs'), '.'));
 }
 
 function firstTraceSnippet() {
@@ -217,7 +224,7 @@ log_rag(
 export function loadCheckDetail(traceId) {
   const box = byId('check-detail');
   if (!isUuid(traceId)) {
-    box.replaceChildren(errorState('This is not a valid trace id.'));
+    box.replaceChildren(errorState('This is not a valid run id.'));
     return;
   }
   watchCheck(traceId, box, renderFull);
@@ -248,7 +255,7 @@ function watchCheck(traceId, box, render) {
     } catch (err) {
       if (!active()) return;
       if (err.code === 'CHECK_NOT_FOUND') box.replaceChildren(notCheckedYet(rerun));
-      else if (err.status === 404) box.replaceChildren(errorState('This trace does not exist. It may have been deleted.'));
+      else if (err.status === 404) box.replaceChildren(errorState('This run does not exist. It may have been deleted.'));
       else box.replaceChildren(errorState(`Could not load the check: ${err.message}`, load));
     }
   }
@@ -281,7 +288,7 @@ const rerunButton = (rerun, label = 'Re-check') =>
 
 function notCheckedYet(rerun) {
   return h('div', { class: 'notice' },
-    h('p', {}, 'This trace has not been checked.'),
+    h('p', {}, 'This run has not been checked.'),
     rerunButton(rerun, 'Run check'));
 }
 
@@ -304,7 +311,7 @@ function statusNotice(check, rerun) {
   }
   if (check.status === 'skipped') {
     return h('div', { class: 'notice' },
-      h('p', {}, h('strong', {}, 'This trace was not checked. ')),
+      h('p', {}, h('strong', {}, 'This run was not checked. ')),
       h('p', { class: 'wrap' }, check.error || 'No reason was recorded.'),
       rerunButton(rerun));
   }
@@ -335,7 +342,7 @@ function renderFull(check, rerun) {
         timeEl(check.created_at)),
       verdict && h('p', {}, verdict.help),
       h('div', { class: 'check-actions' },
-        h('a', { class: 'btn btn-secondary', href: `#/traces/${encodeURIComponent(str(check.trace_id))}` }, 'View trace'),
+        h('a', { class: 'btn btn-secondary', href: `#/traces/${encodeURIComponent(str(check.trace_id))}` }, completed && check.verdict === 'unsupported' ? 'Open the run to ask why' : 'View run'),
         completed && rerunButton(rerun)),
       completed && check.judge_model && h('p', { class: 'attr-hint check-judge' },
         `Judged by ${str(check.judge_model)}. The judge is a language model and can be wrong.`)),

@@ -72,6 +72,7 @@ async def verify_api_key(
     ctx = await authenticate(request.app.state.db, api_key)
     if ctx is None:
         raise HTTPException(status_code=401, detail="invalid API key")
+    request.state.key_accepted = True  # the rate limiter gives this key its own budget
     return ctx
 
 
@@ -108,6 +109,36 @@ async def create_api_key(
         tenant_id,
     )
     return raw
+
+
+async def list_api_keys(db: DatabasePool, tenant_id: str | None = None) -> list:
+    """Keys without their secret, of one tenant or of all."""
+    return await db.fetch(
+        """SELECT id, name, scope, tenant_id, created_at, last_used_at, revoked_at
+           FROM api_keys WHERE $1::text IS NULL OR tenant_id=$1
+           ORDER BY revoked_at IS NOT NULL, tenant_id, created_at""",
+        tenant_id,
+    )
+
+
+async def revoke_api_key(
+    db: DatabasePool, key_id: UUID, tenant_id: str | None = None
+) -> str | None:
+    """Revoke an active key and return its name. With a tenant, only a key of that tenant.
+
+    The bootstrap key is replaced by changing DEXORA_ADMIN_KEY: revoked here, it would lock out
+    the operator at the next start.
+    """
+    return await db.fetchval(
+        """UPDATE api_keys SET revoked_at=now()
+           WHERE id=$1 AND revoked_at IS NULL AND ($2::text IS NULL OR tenant_id=$2)
+             AND NOT (name=$3 AND tenant_id=$4)
+           RETURNING name""",
+        key_id,
+        tenant_id,
+        BOOTSTRAP_NAME,
+        DEFAULT_TENANT,
+    )
 
 
 async def ensure_bootstrap_key(db: DatabasePool, raw_key: str) -> bool:

@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     db_pool_max: int = 20
     db_query_timeout: float = 5.0
     redis_url: str = "redis://localhost:6379/0"  # empty turns Redis off
+    redis_password: str = ""  # used when the server wants one and the URL has none
     host: str = "0.0.0.0"
     port: int = 8000
     log_level: str = "info"
@@ -18,15 +19,12 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:3000,http://localhost:8000"
     # Raw admin key (dxr_...) registered at startup; set as an HF Space secret.
     dexora_admin_key: str = ""
-    xai_default_method: str = "perturbation"
     xai_timeout_seconds: int = 30
-    xai_max_segments: int = 100
     xai_max_concurrent: int = 5
     xai_llm_api_url: str = "https://api.groq.com/openai/v1/chat/completions"
     xai_llm_api_key: str = ""
     # Groq retired the Llama 3.x defaults on 2026-08-16.
     xai_llm_model: str = "openai/gpt-oss-20b"
-    xai_llm_fallback_hf: str = "Qwen/Qwen2.5-7B-Instruct"
     xai_llm_max_tokens: int = 1024
     llm_provider: str = "groq"
     # Attribution sends span text to the LLM many times per span, so it is opt-in.
@@ -59,11 +57,13 @@ class Settings(BaseSettings):
     r2_bucket: str = ""
     r2_region: str = "auto"
     blob_cache_ttl_seconds: int = 3600
-    inline_threshold_bytes: int = 8192
     use_embeddings: bool = False
     drift_kl_threshold: float = 0.15
-    drift_min_samples: int = 50
-    dexora_buffer_size: int = 1024
+    drift_min_samples: int = 20
+    # Models the router advises for simple, medium and hard steps. Empty: say only how hard it is.
+    router_small_model: str = "openai/gpt-oss-20b"
+    router_medium_model: str = "openai/gpt-oss-20b"
+    router_large_model: str = "openai/gpt-oss-120b"
     ws_max_connections: int = 100
     ws_max_per_ip: int = 10
     ws_ping_interval: int = 30

@@ -12,7 +12,7 @@ from typing import Any
 from langchain_core.callbacks import BaseCallbackHandler
 
 from dexora.sdk.core import DexoraClient, SpanContext, _current_span, get_client
-from dexora.sdk.payload import derive_qa, extract_text, safe_attr, to_documents
+from dexora.sdk.payload import chat_request, derive_qa, extract_text, safe_attr, to_documents
 
 log = logging.getLogger(__name__)
 
@@ -177,8 +177,9 @@ class DexoraCallbackHandler(BaseCallbackHandler):
 
     @_safe
     def on_chat_model_start(self, serialized: Any, messages: list[Any], **kwargs: Any) -> None:
-        prompts = ["\n".join(_message_text(m) for m in batch) for batch in messages]
-        self._start("llm_call", serialized, {"prompts": prompts}, kwargs, model=_model(kwargs))
+        self._start(
+            "llm_call", serialized, _chat_input(messages, kwargs), kwargs, model=_model(kwargs)
+        )
 
     @_safe
     def on_llm_end(self, response: Any, *, run_id: Any, **kwargs: Any) -> None:
@@ -246,6 +247,19 @@ def _model(kwargs: dict[str, Any]) -> str | None:
     keys = ("model", "model_name", "model_id", "azure_deployment")
     found = [params.get(k) for k in keys] + [metadata.get("ls_model_name")]
     return next((v for v in found if isinstance(v, str) and v), None)
+
+
+def _chat_input(batches: list[Any], kwargs: dict[str, Any]) -> dict[str, Any]:
+    """The call in OpenAI chat format, so that the server can repeat it. Text if that fails."""
+    if len(batches) == 1:
+        try:
+            from langchain_core.messages import convert_to_openai_messages
+
+            messages = convert_to_openai_messages(list(batches[0]))
+            return chat_request(messages, kwargs.get("invocation_params") or {})
+        except Exception:
+            log.debug("dexora: messages kept as text only", exc_info=True)
+    return {"prompts": ["\n".join(_message_text(m) for m in batch) for batch in batches]}
 
 
 def _message_text(message: Any) -> str:

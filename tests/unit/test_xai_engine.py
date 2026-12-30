@@ -1,9 +1,5 @@
 """Tests for XAI attribution engine: core + edge cases per SPEC 06."""
 
-import uuid
-from unittest.mock import AsyncMock
-
-import orjson
 import pytest
 
 from dexora.server.engines import xai
@@ -11,7 +7,6 @@ from dexora.server.engines.xai import (
     AttributionOutput,
     PerturbationEngine,
     Segment,
-    compute_attribution,
     compute_memory_influence,
 )
 
@@ -298,26 +293,3 @@ class TestLLMQuality:
     async def test_no_key_is_flagged(self) -> None:
         result = await PerturbationEngine().compute_segmented([{"text": "a b"}], "out")
         assert ("fallback_no_llm_key" in result.flags) is not xai._llm.available
-
-
-class TestComputeAttribution:
-    async def test_errors_reach_the_caller(self) -> None:
-        db = AsyncMock()
-        db.fetchrow.side_effect = RuntimeError("db down")
-        with pytest.raises(RuntimeError, match="db down"):
-            await compute_attribution(db, uuid.uuid4())
-
-    async def test_missing_span(self) -> None:
-        db = AsyncMock()
-        db.fetchrow.return_value = None
-        assert await compute_attribution(db, uuid.uuid4()) is None
-
-    async def test_quality_is_stored(self, monkeypatch) -> None:
-        monkeypatch.setattr(xai, "_llm", FakeLLM(fail_calls=range(100)))
-        db = AsyncMock()
-        db.fetchrow.return_value = {"input_data": '{"q": "a b c"}', "output_data": '"out"'}
-        result = await compute_attribution(db, uuid.uuid4())
-        assert "llm_failed" in result["flags"]
-        args = db.execute.call_args.args
-        assert "llm_failed" in orjson.loads(args[4])[0]["flags"]
-        assert args[6] is None

@@ -1,5 +1,6 @@
 import * as api from './api.js';
-import { mountCheckSummary } from './checks.js';
+import { decisionText } from './attribution.js';
+import { connectSteps, mountCheckSummary } from './checks.js';
 import { confirmDialog, toast } from './components.js';
 import { byId, durationMs, errorState, formatMs, h, isUuid, loadingState, num, pick, shortId, str, timeEl } from './dom.js';
 import { pagedList } from './pagedlist.js';
@@ -14,20 +15,21 @@ const statusBadge = (status) =>
 
 // ── List ──
 let agentName = '';
+let failedOnly = false;
 
 const list = pagedList({
   container: byId('trace-tbody'),
   moreBtn: byId('btn-more-traces'),
   renderItem: traceRow,
   fetchPage: async (page) => {
-    const data = await api.listTraces({ ...page, agentName });
+    const data = await api.listTraces({ ...page, agentName, status: failedOnly ? 'failed' : undefined });
     return { ...data, items: data.traces };
   },
   onState: (state, detail) => {
     const box = byId('trace-state');
     byId('trace-table').classList.toggle('hidden', state !== 'ready' || !detail.count);
-    if (state === 'loading') box.replaceChildren(loadingState('Loading traces...'));
-    else if (state === 'error') box.replaceChildren(errorState(`Could not load traces: ${detail.message}`, () => loadTraces()));
+    if (state === 'loading') box.replaceChildren(loadingState('Loading runs...'));
+    else if (state === 'error') box.replaceChildren(errorState(`Could not load runs: ${detail.message}`, () => loadTraces()));
     else {
       byId('trace-total').textContent = `${num(detail.total).toLocaleString()} total`;
       box.replaceChildren(...(detail.count ? [] : [emptyTraces()]));
@@ -43,25 +45,28 @@ export function refreshTraces() {
   list.refreshSoon();
 }
 
-export function setTraceAgent(name) {
+export function setTraceFilter(name, onlyFailed) {
   agentName = name;
+  failedOnly = onlyFailed;
   list.load();
 }
 
 export function resetTraces() {
   list.reset();
   agentName = '';
+  failedOnly = false;
   for (const id of ['trace-state', 'trace-total', 'trace-detail']) byId(id).replaceChildren();
 }
 
 function emptyTraces() {
-  return h('div', { class: 'empty-state' },
-    h('p', {}, agentName ? 'No traces from this agent.' : 'No traces yet.'),
-    !agentName && h('p', { class: 'empty-hint' }, h('a', { href: '#/' }, 'See how to send your first trace')));
+  if (agentName || failedOnly) {
+    return h('div', { class: 'empty-state' }, h('p', {}, 'No runs match these filters.'));
+  }
+  return h('div', { class: 'onboarding' }, h('h2', {}, 'Record your first run'), connectSteps());
 }
 
 function traceRow(t) {
-  const href = isUuid(t.id) ? `#/traces/${t.id}` : '#/traces';
+  const href = isUuid(t.id) ? `#/traces/${t.id}` : '#/';
   return h('tr', { onClick: (e) => { if (!e.target.closest('a')) navigate(href); } },
     h('td', {}, statusBadge(t.status)),
     h('td', {}, t.agent_name || '—'),
@@ -76,12 +81,12 @@ function traceRow(t) {
 export async function loadTraceDetail(traceId) {
   const active = stillHere();
   const box = byId('trace-detail');
-  byId('detail-title').textContent = `Trace ${shortId(traceId)}`;
+  byId('detail-title').textContent = `Run ${shortId(traceId)}`;
   if (!isUuid(traceId)) {
-    box.replaceChildren(errorState('This is not a valid trace id.'));
+    box.replaceChildren(errorState('This is not a valid run id.'));
     return;
   }
-  box.replaceChildren(loadingState('Loading trace...'));
+  box.replaceChildren(loadingState('Loading run...'));
 
   let t;
   try {
@@ -89,8 +94,8 @@ export async function loadTraceDetail(traceId) {
   } catch (err) {
     if (!active()) return;
     box.replaceChildren(err.status === 404
-      ? errorState('This trace does not exist. It may have been deleted.')
-      : errorState(`Could not load the trace: ${err.message}`, () => loadTraceDetail(traceId)));
+      ? errorState('This run does not exist. It may have been deleted.')
+      : errorState(`Could not load the run: ${err.message}`, () => loadTraceDetail(traceId)));
     return;
   }
   if (!active()) return;
@@ -98,6 +103,7 @@ export async function loadTraceDetail(traceId) {
   const spans = (Array.isArray(t.spans) ? t.spans : []).filter((s) => s && typeof s === 'object');
   const cost = num(t.total_cost_usd);
   const check = h('div', {});
+  const routing = h('div', {});
   box.replaceChildren(
     h('div', { class: 'detail-meta' },
       metaCard('Agent', t.agent_name),
@@ -107,14 +113,64 @@ export async function loadTraceDetail(traceId) {
       metaCard('Tokens', t.total_tokens ?? '—', 'mono'),
       cost > 0 && metaCard('Cost', `$${cost.toFixed(4)}`, 'mono'),
       metaCard('Started', timeEl(t.started_at))),
-    h('section', { class: 'spans-container glass-panel' }, h('h2', {}, 'Check'), check),
     h('section', { class: 'spans-container glass-panel' },
-      h('h2', {}, 'Spans'),
-      spans.length ? waterfall(spans) : h('p', { class: 'empty-hint' }, 'No spans recorded.')),
+      h('h2', {}, 'Steps'),
+      h('p', { class: 'why-meta' }, 'Select a step to see its input and output. Ask why on a step where a model decided.'),
+      spans.length ? waterfall(spans) : h('p', { class: 'empty-hint' }, 'No steps recorded.')),
+    routing,
+    // Only runs with documents can be checked.
+    ...(spans.some((s) => s.span_type === 'retrieval')
+      ? [h('section', { class: 'spans-container glass-panel' }, h('h2', {}, 'Answer check'), check)] : []),
     h('div', { class: 'danger-row' },
       h('button', { class: 'btn btn-secondary', type: 'button', onClick: () => downloadReplay(traceId) }, 'Download replay'),
-      h('button', { class: 'btn btn-danger', type: 'button', onClick: (e) => removeTrace(traceId, e.currentTarget) }, 'Delete trace')));
-  mountCheckSummary(traceId, check);
+      h('button', { class: 'btn btn-danger', type: 'button', onClick: (e) => removeTrace(traceId, e.currentTarget) }, 'Delete run')));
+  if (check.isConnected) mountCheckSummary(traceId, check);
+  loadRouting(traceId, spans, routing, active);
+}
+
+/** Steps that look easy enough for a smaller model than the one they used. */
+async function loadRouting(traceId, spans, box, active) {
+  let steps;
+  try {
+    ({ steps } = await api.getRouting(traceId));
+  } catch {
+    return; // advice is optional
+  }
+  if (!active() || !Array.isArray(steps)) return;
+  const names = new Map(spans.map((s) => [s.id, s.name]));
+  const smaller = steps.filter((s) => s.recommended_tier === 'small' && s.recommended_model && s.model && s.recommended_model !== s.model);
+  if (!smaller.length) return;
+  box.replaceChildren(h('details', { class: 'spans-container glass-panel' },
+    h('summary', {}, `${smaller.length} ${smaller.length === 1 ? 'step looks' : 'steps look'} simple enough for a smaller model`),
+    h('p', { class: 'why-meta' }, 'This is a guess from the wording of the request. Test it to see whether the decision stays the same.'),
+    smaller.slice(0, 20).map((step) => {
+      const result = h('div', { 'aria-live': 'polite' });
+      return h('div', { class: 'why-part' },
+        h('p', { class: 'why-part-label' }, names.get(step.span_id) || shortId(step.span_id)),
+        h('p', { class: 'why-meta' }, `Used ${str(step.model)}. Suggested: ${str(step.recommended_model)}.`),
+        h('button', { class: 'btn btn-secondary', type: 'button', onClick: (e) => testModel(step, result, e.currentTarget, active) }, 'Test it, 3 runs'),
+        result);
+    })));
+}
+
+async function testModel(step, box, button, active) {
+  button.disabled = true;
+  box.replaceChildren(loadingState('Repeating the step on the smaller model...'));
+  try {
+    const data = await api.tryModel(step.span_id, step.recommended_model);
+    if (!active()) return;
+    const runs = Array.isArray(data.runs) ? data.runs : [];
+    const usedTools = data.recorded?.tools?.length > 0;
+    box.replaceChildren(
+      h('p', {}, usedTools ? `Same tools in ${num(data.same_tools)} of ${runs.length} runs.`
+        : `${Math.round(num(data.word_overlap) * 100)}% of the words match the recorded answer. Read them before you decide.`),
+      h('p', { class: 'why-run wrap' }, h('strong', {}, 'Recorded: '), decisionText(data.recorded)),
+      ...runs.map((r) => h('p', { class: 'why-run wrap' }, h('strong', {}, 'Smaller: '), decisionText(r))));
+  } catch (err) {
+    if (active()) box.replaceChildren(h('p', { class: 'cf-error', role: 'alert' }, err.message));
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function metaCard(label, value, cls = '') {
@@ -140,20 +196,20 @@ async function downloadReplay(traceId) {
 
 async function removeTrace(traceId, btn) {
   const ok = await confirmDialog({
-    title: `Delete trace ${shortId(traceId)}?`,
-    body: 'This permanently removes the trace, its spans, attributions and check. It cannot be undone.',
-    confirmLabel: 'Delete trace',
+    title: `Delete run ${shortId(traceId)}?`,
+    body: 'This permanently removes the run, its steps, explanations and check. It cannot be undone.',
+    confirmLabel: 'Delete run',
   });
   if (!ok) return;
   const active = stillHere();
   btn.disabled = true;
   try {
     await api.deleteTrace(traceId);
-    toast('Trace deleted', 'success');
-    if (active()) navigate('#/traces');
+    toast('Run deleted', 'success');
+    if (active()) navigate('#/');
   } catch (err) {
     btn.disabled = false;
-    toast(`Could not delete the trace: ${err.message}`, 'error');
+    toast(`Could not delete the run: ${err.message}`, 'error');
   }
 }
 
@@ -228,7 +284,7 @@ function waterfall(spans) {
     h('div', { class: 'span-bar-track', 'aria-hidden': 'true' },
       h('div', { class: 'span-bar-fill', style: { width: `${width}%`, 'margin-left': `${left}%` } })),
     span.span_type === 'llm_call' && isUuid(span.id)
-      && h('a', { class: 'btn btn-ghost span-actions', href: `#/attribution/${span.id}` }, 'Attribution (experimental)'));
+      && h('a', { class: 'btn btn-secondary span-actions', href: `#/attribution/${span.id}` }, 'Why?'));
     return [row, detail];
   }));
 }
