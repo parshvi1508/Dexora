@@ -1,5 +1,9 @@
 """App config from env vars. Single source of truth for all settings."""
 
+from typing import Self
+from urllib.parse import urlsplit
+
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -72,6 +76,14 @@ class Settings(BaseSettings):
     ingest_rate_limit_per_minute: int = 6000
     # Only enable behind a proxy that overwrites X-Forwarded-For.
     trust_proxy_headers: bool = False
+
+    @model_validator(mode="after")
+    def _share_provider_key(self) -> Self:
+        """One key is enough when Why? and the judge use the same provider."""
+        same = urlsplit(self.xai_llm_api_url)[:2] == urlsplit(self.judge_api_url)[:2]
+        if same and not self.xai_llm_api_key:
+            self.xai_llm_api_key = self.judge_api_key
+        return self
 
 
 settings = Settings()

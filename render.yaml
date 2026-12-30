@@ -31,8 +31,11 @@ services:
         value: openai/gpt-oss-120b
       - key: CHECK_CONCURRENCY
         value: "1"
-      - key: REDIS_URL # empty: not needed for a single instance
-        value: ""
+      # Leave empty to run without Redis. For Upstash, enter both in the dashboard.
+      - key: REDIS_URL
+        sync: false
+      - key: REDIS_PASSWORD # only when the URL has no password in it
+        sync: false
       - key: DB_POOL_MIN
         value: "1"
       - key: DB_POOL_MAX
