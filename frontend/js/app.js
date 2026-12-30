@@ -6,7 +6,9 @@ import { byId, num, pick, show } from './dom.js';
 import { loadDrift, resetDrift } from './drift.js';
 import { loadHealth } from './health.js';
 import { loadConnect, resetConnect } from './connect.js';
+import { initLanding } from './landing.js';
 import { loadPlayground, resetPlayground } from './playground.js';
+import { initThemes } from './theme.js';
 import { closeTour, startTour } from './tour.js';
 import { loadTests, resetTests } from './tests.js';
 import { offerInvite, showSwitcher, takeInvite, waitingInvite } from './people.js';
@@ -119,7 +121,7 @@ byId('btn-forget-key').addEventListener('click', async () => {
 
 /** Opens the recorded demo run, or runs the agent now, and shows the step where it decided. */
 async function runDemo(button, live = false) {
-  const label = button.textContent;
+  const label = [...button.childNodes];
   button.disabled = true;
   button.textContent = live ? 'The agent is running...' : 'Opening the demo...';
   try {
@@ -132,7 +134,7 @@ async function runDemo(button, live = false) {
     else toast(live ? `The live run did not work: ${err.message}` : err.message, 'error');
   } finally {
     button.disabled = false;
-    button.textContent = label;
+    button.replaceChildren(...label);
   }
 }
 for (const id of ['btn-demo-start', 'btn-demo-run']) {
@@ -241,7 +243,8 @@ async function boot(message) {
       }, seconds * 1000);
     }
   }
-  show(byId('demo-entry'), Boolean(ways.demo));
+  for (const id of ['demo-entry', 'demo-hint']) show(byId(id), Boolean(ways.demo));
+  show(byId('access-entry'), !ways.demo);
   show(byId('btn-demo-run'), Boolean(ways.demo));
   show(byId('btn-guide'), Boolean(ways.demo));
   for (const id of ['github-entry', 'github-hint', 'guest-signin']) show(byId(id), Boolean(ways.github));
@@ -255,6 +258,8 @@ async function boot(message) {
   else lock(message);
 }
 
+initThemes();
+initLanding();
 const keyWasInUrl = stripKeyFromUrl();
 takeInvite();
 if (window.DEXORA_API_BASE) byId('link-docs').href = `${api.API_ORIGIN}/docs`;

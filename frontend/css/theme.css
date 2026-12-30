@@ -1,40 +1,91 @@
+/* Aetheria is the default. Each theme sets the same colours; the rest of the page only reads them.
+   The -rgb twin of a colour is for use with an opacity: rgb(var(--action-rgb) / 0.2). */
 :root {
-  --bg-deep: #060a1a;
-  --bg-primary: #0a0e27;
-  --bg-secondary: #101538;
-  --bg-card: rgba(14, 18, 45, 0.75);
-  --bg-elevated: #1a2048;
-  --bg-hover: rgba(30, 37, 85, 0.6);
+  --page-rgb: 16 20 38;       /* #101426 */
+  --card-rgb: 23 29 56;       /* #171D38 */
+  --raised-rgb: 36 43 70;     /* #242B46 */
+  --border-rgb: 53 65 90;     /* #35415A */
+  --action-rgb: 131 201 222;  /* #83C9DE */
+  --lavender-rgb: 182 160 232; /* #B6A0E8 */
+  --dawn-rgb: 231 175 193;    /* #E7AFC1 */
+  --text-main: #F2EFF9;
+  --text-soft: #AEB9DC;
+  --neutral-rgb: 143 154 175; /* #8F9AAF */
+  --scene-filter: none;
 
-  --text-primary: #e8e6f0;
-  --text-secondary: #9b97b0;
-  --text-muted: #8b88a3;
-  --text-accent: #00d4ff;
+  /* These mean the same in every theme. The cause colour is only for the part that caused a decision. */
+  --cause: #F4B957;
+  --success-rgb: 117 201 154; /* #75C99A */
+  --error-rgb: 239 119 126;   /* #EF777E */
+  --warning-rgb: 231 182 106; /* #E7B66A */
+}
+:root[data-theme="verdant"] {
+  --page-rgb: 14 27 24;
+  --card-rgb: 20 38 32;
+  --raised-rgb: 31 54 45;
+  --border-rgb: 52 82 69;
+  --action-rgb: 127 211 192;
+  --lavender-rgb: 194 217 143;
+  --dawn-rgb: 233 207 160;
+  --text-main: #EFF6EE;
+  --text-soft: #AFC9BA;
+  --neutral-rgb: 141 166 152;
+  --scene-filter: hue-rotate(-78deg) saturate(0.5);
+}
+:root[data-theme="noir"] {
+  --page-rgb: 17 17 20;
+  --card-rgb: 26 26 30;
+  --raised-rgb: 40 40 46;
+  --border-rgb: 64 64 72;
+  --action-rgb: 205 214 226;
+  --lavender-rgb: 212 199 184;
+  --dawn-rgb: 201 170 160;
+  --text-main: #F3F1EC;
+  --text-soft: #BAB7B1;
+  --neutral-rgb: 152 151 155;
+  --scene-filter: grayscale(0.92) contrast(1.08) brightness(0.86);
+}
 
-  --accent-cyan: #00d4ff;
-  --accent-violet: #8b5cf6;
-  --accent-pink: #c084fc;
-  --accent-lavender: #c4a0e8;
-  --accent-peach: #e8a090;
+:root {
+  --bg-page: rgb(var(--page-rgb));
+  --bg-raised: rgb(var(--raised-rgb));
+  --action: rgb(var(--action-rgb));
+  --on-action: rgb(var(--page-rgb));
+  --lavender: rgb(var(--lavender-rgb));
+  --dawn: rgb(var(--dawn-rgb));
+  --success: rgb(var(--success-rgb));
+  --warning: rgb(var(--warning-rgb));
+  --error: rgb(var(--error-rgb));
+  --neutral: rgb(var(--neutral-rgb));
 
-  --success: #34d399;
-  --warning: #fbbf24;
-  --error: #f87171;
+  --bg-deep: var(--bg-page);
+  --bg-secondary: rgb(var(--card-rgb));
+  --bg-card: rgb(var(--card-rgb) / 0.85);
+  --bg-elevated: var(--bg-raised);
+  --bg-hover: rgb(var(--raised-rgb) / 0.7);
 
-  --border: rgba(139, 92, 246, 0.12);
-  --border-hover: rgba(0, 212, 255, 0.3);
-  --glass-border: rgba(139, 92, 246, 0.18);
+  --text-primary: var(--text-main);
+  --text-secondary: var(--text-soft);
+  --text-muted: var(--neutral);
 
-  --glow-cyan: 0 0 20px rgba(0, 212, 255, 0.15);
-  --glow-violet: 0 0 20px rgba(139, 92, 246, 0.15);
-  --glow-pink: 0 0 30px rgba(192, 132, 252, 0.1);
+  --accent-cyan: var(--action);
+  --accent-violet: var(--lavender);
+  --accent-pink: var(--dawn);
+  --accent-lavender: var(--lavender);
+  --glow-violet: 0 0 20px rgb(var(--lavender-rgb) / 0.15);
+
+  --border: rgb(var(--border-rgb) / 0.7);
+  --border-hover: rgb(var(--action-rgb) / 0.45);
+  --glass-border: rgb(var(--border-rgb));
 
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 20px;
 
-  --font-mono: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+  --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', monospace;
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Space Grotesk', var(--font-sans);
+  --font-accent: 'Cormorant Garamond', Georgia, serif;
 
   --transition: 200ms ease;
   --transition-slow: 400ms cubic-bezier(0.4, 0, 0.2, 1);
@@ -48,16 +99,20 @@
 
 html {
   scroll-behavior: smooth;
+  overflow-x: hidden;
+}
+/* clip, not hidden: with hidden the body becomes the scroller, and window.scrollTo does nothing. */
+body {
+  overflow-x: clip;
 }
 
 html, body {
-  height: 100%;
+  min-height: 100%;
   background: var(--bg-deep);
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: 14px;
   line-height: 1.6;
-  overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -78,7 +133,7 @@ html, body {
 }
 
 ::selection {
-  background: rgba(0, 212, 255, 0.3);
+  background: rgb(var(--action-rgb) / 0.3);
   color: #fff;
 }
 
@@ -89,7 +144,7 @@ html, body {
   background: var(--bg-deep);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(139, 92, 246, 0.3);
+  background: rgb(var(--lavender-rgb) / 0.3);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
@@ -107,7 +162,7 @@ a:hover {
 
 /* Glass morphism utility */
 .glass-panel {
-  background: rgba(10, 14, 39, 0.65);
+  background: rgb(var(--card-rgb) / 0.65);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--glass-border);

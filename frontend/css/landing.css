@@ -1,0 +1,477 @@
+/* The landing page: what a visitor sees before signing in. */
+
+.land {
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative;
+  font-family: var(--font-sans);
+}
+.land section:focus, .land .access:focus, .land .trail:focus { outline: none; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Leaves the top of the screen after a short scroll. */
+.land-edge { position: absolute; top: 0; height: 60px; width: 1px; }
+
+/* ── Navigation ── */
+.land-nav {
+  position: fixed;
+  top: 22px;
+  left: 0;
+  right: 0;
+  z-index: 100;
+  width: min(1320px, 100% - 112px);
+  height: 68px;
+  margin: 0 auto;
+  padding: 0 10px 0 26px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 500;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 999px;
+  background: rgb(var(--page-rgb) / 0.55);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 10px 34px rgb(0 0 0 / 0.2);
+  transition: background 400ms var(--ease), border-color 400ms var(--ease);
+}
+.land-nav:hover { border-color: rgb(255 255 255 / 0.22); }
+.scrolled .land-nav { background: rgb(var(--page-rgb) / 0.82); }
+.land-nav a { color: var(--text-main); }
+.land-brand {
+  margin-right: auto;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.land-brand span { color: var(--action); }
+.land-links { display: flex; align-items: center; gap: 4px; }
+.land-links a, .theme-button {
+  padding: 10px 14px;
+  border-radius: 999px;
+  color: var(--text-main);
+  opacity: 0.86;
+  transition: background var(--transition), opacity var(--transition);
+}
+.land-links a:hover, .theme-button:hover, .open > .theme-button { opacity: 1; background: rgb(255 255 255 / 0.09); }
+.land-nav .land-start {
+  margin-left: 6px;
+  padding: 13px 22px;
+  border-radius: 999px;
+  background: var(--text-main);
+  color: var(--bg-page);
+  font-weight: 600;
+  transition: filter var(--transition), transform var(--transition);
+}
+.land-start:hover { filter: brightness(0.92); transform: translateY(-1px); }
+.land-links .land-menu-start, .land-burger { display: none; }
+
+/* ── Theme menu, also used in the footer of the app ── */
+.theme-menu { position: relative; }
+.theme-button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.theme-button span:first-child { color: var(--lavender); }
+.theme-panel {
+  position: absolute;
+  top: calc(100% + 16px);
+  right: 0;
+  z-index: 110;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  padding: 8px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 20px;
+  background: rgb(var(--card-rgb) / 0.97);
+  box-shadow: 0 20px 50px rgb(0 0 0 / 0.4);
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity 220ms var(--ease, ease), transform 220ms var(--ease, ease), visibility 220ms;
+}
+/* Visible at once: a hidden option cannot take the focus. */
+.theme-menu.open .theme-panel { visibility: visible; opacity: 1; transform: none; transition: opacity 220ms ease, transform 220ms ease; }
+.theme-panel legend { position: absolute; clip-path: inset(50%); }
+[data-theme-menu="up"] .theme-panel { top: auto; bottom: calc(100% + 8px); }
+.theme-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border-radius: 14px;
+  cursor: pointer;
+  color: var(--text-main);
+  transition: background var(--transition);
+}
+.theme-option:hover, .theme-option:has(input:checked) { background: rgb(var(--raised-rgb)); }
+.theme-option:has(:focus-visible) { outline: 2px solid var(--action); }
+.theme-option input { position: absolute; opacity: 0; }
+.theme-thumb { width: 64px; height: 44px; border-radius: 9px; object-fit: cover; object-position: 78% 30%; }
+.theme-thumb-verdant { filter: hue-rotate(-78deg) saturate(0.5); }
+.theme-thumb-noir { filter: grayscale(0.92) contrast(1.08) brightness(0.86); }
+.theme-option strong { display: block; font: 600 14px/1.3 var(--font-display); }
+.theme-option small { font: 12px/1.3 var(--font-sans); color: var(--text-soft); }
+.theme-tick { margin-left: auto; padding-right: 6px; color: var(--action); visibility: hidden; }
+.theme-option input:checked ~ .theme-tick { visibility: visible; }
+
+/* ── Message: a refused key, a failed sign-in, an invite ── */
+.land-message {
+  position: fixed;
+  top: 104px;
+  left: 0;
+  right: 0;
+  z-index: 90;
+  width: fit-content;
+  max-width: min(560px, 100% - 32px);
+  margin: 0 auto;
+  padding: 11px 18px;
+  border: 1px solid rgb(var(--border-rgb));
+  border-radius: 14px;
+  background: rgb(var(--card-rgb) / 0.96);
+  color: var(--text-main);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.land-message:has(> .hidden) { display: none; }
+.land-message button { width: 28px; height: 28px; flex: none; border: 0; border-radius: 50%; background: none; color: inherit; font-size: 18px; cursor: pointer; }
+.land-message button:hover { background: rgb(255 255 255 / 0.1); }
+
+/* ── Scenes ── */
+.scene { position: absolute; inset: 0; overflow: hidden; }
+.scene img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: var(--scene-filter);
+}
+.hero-scene {
+  inset: 0 0 -30px;
+  -webkit-mask-image: linear-gradient(#000 74%, transparent 98%);
+  mask-image: linear-gradient(#000 74%, transparent 98%);
+}
+.hero-scene img { object-position: 60% 40%; transform: scale(1.02); }
+/* Dark only behind the words and the menu, so the castle and the sunrise stay bright. */
+.hero-scene::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 52% 44% at 50% 50%, rgb(var(--page-rgb) / 0.72), rgb(var(--page-rgb) / 0.44) 55%, transparent),
+    linear-gradient(180deg, rgb(var(--page-rgb) / 0.35), transparent 22%);
+}
+
+/* ── Hero ── */
+.hero {
+  position: relative;
+  min-height: max(100vh, 640px);
+  min-height: max(100svh, 640px);
+  padding: 120px 24px 96px;
+  display: grid;
+  place-items: center;
+  text-align: center;
+}
+.hero-copy { position: relative; z-index: 2; width: 100%; max-width: 1180px; }
+.hero-eyebrow {
+  font: 500 13px/1.4 var(--font-display);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--text-main);
+}
+.hero h1 {
+  margin: 22px 0 24px;
+  font: 600 clamp(40px, 21px + 4.2vw, 80px) / 1.04 var(--font-display);
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+  text-shadow: 0 2px 40px rgb(var(--page-rgb) / 0.55);
+}
+.hero-line { display: block; }
+.hero-line-accent {
+  display: block;
+  font-family: var(--font-accent);
+  font-style: italic;
+  font-weight: 500;
+  font-size: 1.1em;
+  letter-spacing: -0.015em;
+  color: color-mix(in srgb, var(--lavender) 62%, white);
+}
+.hero-lead {
+  max-width: 35em;
+  margin: 0 auto;
+  font-size: clamp(16px, 15.2px + 0.2vw, 18px);
+  line-height: 1.6;
+  color: var(--text-main);
+  text-wrap: pretty;
+}
+/* Keeps its height while the server says which ways in there are, so nothing jumps. */
+.hero-cta { min-height: 92px; margin-top: 34px; }
+.hero-buttons { display: flex; justify-content: center; gap: 12px; }
+.land-btn {
+  min-height: 52px;
+  padding: 0 28px;
+  justify-content: center;
+  border-radius: 999px;
+  font: 600 16px/1 var(--font-display);
+  letter-spacing: 0;
+  color: var(--on-action);
+}
+.land-btn:hover { color: var(--on-action); filter: brightness(1.08); transform: translateY(-1px); }
+.land-btn:disabled { opacity: 0.65; cursor: progress; transform: none; }
+.land-btn-quiet, .land-btn-quiet:hover {
+  color: var(--text-main);
+  background: rgb(var(--page-rgb) / 0.42);
+  border: 1px solid rgb(255 255 255 / 0.3);
+}
+.land-btn-quiet:hover { border-color: rgb(255 255 255 / 0.55); }
+.hero-micro { margin-top: 18px; font-size: 13.5px; color: var(--text-main); opacity: 0.85; }
+
+/* ── Companion ── */
+.companion { position: absolute; right: 52px; bottom: 52px; z-index: 3; }
+.companion-frame {
+  display: block;
+  width: 156px;
+  height: 180px;
+  padding: 0;
+  overflow: hidden;
+  /* An arch, like the ruins in the pictures. */
+  border-radius: 78px 78px 22px 22px;
+  border: 1px solid rgb(255 255 255 / 0.4);
+  outline-offset: 5px;
+  background: var(--bg-raised);
+  box-shadow: 0 0 0 5px rgb(var(--page-rgb) / 0.4), 0 18px 44px rgb(0 0 0 / 0.38);
+  cursor: pointer;
+}
+.companion-frame video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.companion-says {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 16px);
+  width: 232px;
+  padding: 12px 16px;
+  border-radius: 18px 18px 4px 18px;
+  background: var(--text-main);
+  color: var(--bg-page);
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: left;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 400ms var(--ease), transform 400ms var(--ease), visibility 400ms;
+}
+.companion-says.open { visibility: visible; opacity: 1; transform: none; }
+
+/* ── Scroll cue ── */
+.scroll-cue {
+  position: absolute;
+  bottom: 26px;
+  left: 50%;
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  margin-left: -22px;
+  display: grid;
+  place-items: center;
+  transition: opacity 500ms var(--ease), visibility 500ms;
+}
+.scroll-cue span {
+  width: 12px;
+  height: 12px;
+  border: solid var(--text-main);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.scrolled .scroll-cue { opacity: 0; visibility: hidden; }
+
+/* ── Next chapter ── */
+.chapter {
+  position: relative;
+  padding: 24vh 24px 14vh;
+  scroll-margin-top: -10vh;
+}
+/* Starts under the clouds of the hero and fades in over them, so there is no edge between the two. */
+.chapter-scene {
+  top: -16vh;
+  -webkit-mask-image: linear-gradient(transparent, #000 34vh);
+  mask-image: linear-gradient(transparent, #000 34vh);
+}
+.chapter-scene img { height: 118vh; object-position: 60% 30%; }
+.chapter-scene::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgb(var(--page-rgb) / 0.62), rgb(var(--page-rgb) / 0.58) 50vh, rgb(var(--page-rgb)) 116vh);
+}
+.chapter-body { position: relative; max-width: 960px; margin: 0 auto; }
+.chapter h2 {
+  text-align: center;
+  font: 600 clamp(29px, 18px + 2.6vw, 52px) / 1.12 var(--font-display);
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.chapter-lead {
+  max-width: 36em;
+  margin: 22px auto 0;
+  text-align: center;
+  font-size: 17px;
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+.trail { position: relative; margin: 72px auto 0; scroll-margin-top: 120px; }
+.trail-line { position: absolute; inset: 0; width: 100%; height: 100%; }
+.trail-line path {
+  fill: none;
+  stroke: var(--action);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.75;
+  filter: drop-shadow(0 0 7px var(--action));
+}
+.trail ol { position: relative; list-style: none; display: grid; gap: 120px; padding: 96px 0; }
+.trail li { width: 44%; margin-left: 30%; }
+.trail li:nth-child(2) { margin-left: 24%; text-align: right; }
+.trail h3 { font: 600 25px/1.25 var(--font-display); letter-spacing: -0.02em; margin-bottom: 8px; }
+.trail p { font-size: 17px; line-height: 1.6; color: var(--text-main); opacity: 0.9; }
+
+.access {
+  max-width: 520px;
+  margin: 24px auto 0;
+  padding: 36px 32px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  text-align: center;
+  scroll-margin-top: 130px;
+  border: 1px solid rgb(var(--border-rgb));
+  border-radius: 24px;
+  background: rgb(var(--card-rgb) / 0.92);
+}
+.access h2 { font-size: 26px; margin-bottom: 6px; }
+.access-hint { font-size: 14px; color: var(--text-soft); }
+.access summary { padding: 8px; font-size: 14px; color: var(--action); cursor: pointer; }
+.access form { display: flex; flex-direction: column; gap: 12px; padding-top: 8px; text-align: left; }
+.access label { font-weight: 600; }
+.access form .btn { justify-content: center; min-height: 44px; }
+
+/* ── Phones and small tablets ── */
+@media (max-width: 900px) {
+  .land-nav { width: calc(100% - 32px); top: 14px; height: 60px; padding: 0 8px 0 20px; }
+  .land-message { top: 84px; }
+  .land-nav > .land-start { display: none; }
+  .land-burger {
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-content: center;
+    gap: 7px;
+    border: 0;
+    border-radius: 50%;
+    background: rgb(255 255 255 / 0.09);
+    cursor: pointer;
+  }
+  .land-burger span { width: 18px; height: 2px; border-radius: 2px; background: var(--text-main); transition: transform 250ms var(--ease); }
+  .open > .land-burger span:first-child { transform: translateY(4.5px) rotate(45deg); }
+  .open > .land-burger span:last-child { transform: translateY(-4.5px) rotate(-45deg); }
+  .land-links {
+    position: absolute;
+    top: calc(100% + 10px);
+    left: 0;
+    right: 0;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px;
+    border: 1px solid rgb(255 255 255 / 0.14);
+    border-radius: 24px;
+    background: rgb(var(--card-rgb) / 0.98);
+    font-size: 16px;
+    visibility: hidden;
+    opacity: 0;
+    transform: translateY(-6px);
+    transition: opacity 220ms var(--ease), transform 220ms var(--ease), visibility 220ms;
+  }
+  .land-nav.open .land-links { visibility: visible; opacity: 1; transform: none; }
+  .land-links a { padding: 13px 16px; }
+  .land-links .land-menu-start { display: block; margin-top: 6px; text-align: center; opacity: 1; background: var(--text-main); color: var(--bg-page); font-weight: 600; }
+  .companion { right: 28px; bottom: 32px; }
+  .companion-frame { width: 112px; height: 130px; }
+}
+@media (max-width: 640px) {
+  .hero { padding: 104px 20px 132px; }
+  .hero-scene img { object-position: 50% 30%; }
+  .hero-scene::after {
+    background:
+      linear-gradient(180deg, rgb(var(--page-rgb) / 0.45), rgb(var(--page-rgb) / 0.5) 30%, rgb(var(--page-rgb) / 0.62) 62%, rgb(var(--page-rgb) / 0.2) 82%);
+  }
+  .hero-eyebrow { font-size: 11.5px; letter-spacing: 0.16em; }
+  .hero h1 { margin: 16px 0 18px; }
+  .hero-cta { min-height: 150px; margin-top: 28px; }
+  .hero-buttons { flex-direction: column; gap: 10px; }
+  .land-btn { width: 100%; }
+  .companion { right: 20px; bottom: 28px; }
+  .companion-frame { width: 72px; height: 84px; border-radius: 36px 36px 14px 14px; }
+  .companion-says { right: calc(100% + 12px); bottom: 8px; width: min(218px, 100vw - 136px); font-size: 13px; border-radius: 16px 16px 4px 16px; }
+  .scroll-cue { left: 20px; margin: 0; }
+  .chapter-lead, .trail p { font-size: 16px; }
+  .trail { margin-top: 48px; }
+  .trail-line { left: -12px; width: 40px; }
+  .trail ol { gap: 48px; padding: 32px 0 48px; }
+  .trail li, .trail li:nth-child(2) { width: auto; margin-left: 44px; text-align: left; }
+  .access { padding: 28px 20px 20px; }
+}
+
+/* ── Motion ── Everything above is complete without this block. */
+@media (prefers-reduced-motion: no-preference) {
+  .hero-scene img { animation: drift 24s ease-in-out infinite alternate; }
+  .land-nav, .hero-eyebrow, .hero-line, .hero-lead, .hero-cta, .companion, .scroll-cue { animation: rise 900ms var(--ease) backwards; }
+  .land-nav { --from: 0; animation-delay: 250ms; }
+  .hero-eyebrow { --from: 14px; animation-delay: 450ms; }
+  .hero-line { --from: 24px; animation-delay: 650ms; }
+  .hero-line-accent { animation-delay: 850ms; }
+  .hero-lead { --from: 14px; animation-delay: 1050ms; }
+  .hero-cta { --from: 14px; animation-delay: 1200ms; }
+  .companion { animation-name: arrive; animation-delay: 1500ms; }
+  .scroll-cue { --from: 0; animation-delay: 1800ms; }
+  .scroll-cue span { animation: nudge 2.4s ease-in-out infinite; }
+  .companion-frame { animation: float 7s ease-in-out infinite; }
+
+  [data-reveal] { transition: opacity 900ms var(--ease), translate 900ms var(--ease); }
+  [data-reveal].waiting { opacity: 0; translate: 0 26px; }
+  .chapter-lead[data-reveal] { transition-delay: 140ms; }
+
+  /* Movement tied to the scroll bar. Browsers without it show the same page, standing still. */
+  @supports (animation-timeline: view()) {
+    .hero { view-timeline: --hero block; }
+    .hero-scene, .hero-copy { animation: leave linear both; animation-timeline: --hero; animation-range: exit 0% exit 100%; }
+    .hero-scene { --to: 30px; --fade: 0.55; }
+    .hero-copy { --to: 60px; --fade: 0; animation-range: exit 0% exit 75%; }
+    .trail-line { animation: draw linear both; animation-timeline: view(); animation-range: entry 60% cover 62%; }
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (max-width: 640px) {
+  .hero-scene { animation: none; }
+  .hero-copy { --to: 0; }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(var(--from)); } }
+@keyframes arrive { from { opacity: 0; transform: scale(0.96); } }
+@keyframes drift { from { transform: scale(1.02); } to { transform: scale(1.06); } }
+@keyframes float { 50% { transform: translateY(-5px) rotate(1deg); } }
+@keyframes nudge { 50% { transform: translateY(5px) rotate(45deg); } }
+@keyframes leave { to { transform: translateY(var(--to)); opacity: var(--fade); } }
+@keyframes draw { from { clip-path: inset(-10px -10px 100%); } to { clip-path: inset(-10px); } }

@@ -45,7 +45,7 @@ Models are a little random. That is why Dexora also repeats the full prompt, and
 
 ## Try it
 
-1. Open the [live site](https://dexora.parshvi.tech) and choose **Start here**. A short guide shows you a real mistake and its cause.
+1. Open the [live site](https://dexora.parshvi.tech) and choose **Explore the demo**. A short guide shows you a real mistake and its cause.
 2. Open **Try a prompt**. Paste your own prompt, what the user asked, and your tools.
 3. Choose **Run it**, then **Find out why**.
 4. Change the prompt under **Fix it**, and see what the agent does now.

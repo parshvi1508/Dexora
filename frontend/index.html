@@ -10,10 +10,12 @@
   <link rel="icon" href="data:,">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/theme.css?v=13">
-  <link rel="stylesheet" href="css/components.css?v=13">
-  <link rel="stylesheet" href="css/views.css?v=13">
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,500;1,600&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/theme.css?v=14">
+  <link rel="stylesheet" href="css/components.css?v=14">
+  <link rel="stylesheet" href="css/views.css?v=14">
+  <link rel="stylesheet" href="css/landing.css?v=14">
+  <script src="js/theme-first.js"></script>
 </head>
 <body class="locked">
   <div id="app">
@@ -46,35 +48,94 @@
       </div>
     </nav>
 
-    <!-- Key entry -->
-    <section id="key-screen" aria-labelledby="key-title">
-      <div class="key-card glass-panel">
-        <h1 id="key-title">Your AI agent did the wrong thing. Find the line that caused it.</h1>
-        <p class="key-hint">For people who build agents that call tools. A trace shows what the agent did. Dexora shows why, by asking the model again without one part of the prompt at a time.</p>
-        <ol class="key-steps">
-          <li><strong>Bring the wrong decision.</strong> Paste the prompt, or record your agent with a few lines of code.</li>
-          <li><strong>Ask Why?</strong> You see the rule, memory or document behind it.</li>
-          <li><strong>Fix it, and keep it fixed.</strong> Change the prompt here, see what the agent does now, and save it as a test.</li>
-        </ol>
-        <p id="key-message" class="notice notice-warning hidden" role="alert"></p>
-        <div id="demo-entry" class="key-entry hidden">
-          <button id="btn-demo-start" class="btn btn-primary" type="button">Start here: find a real mistake</button>
-          <p class="key-hint">A customer asked for a call. The support agent sent an email. See which line made it do that. A recorded run of a real model, no account needed. Your copy is deleted after a day.</p>
-          <button id="btn-own-prompt" class="btn btn-secondary" type="button">Paste my own prompt, no install</button>
-        </div>
-        <a id="github-entry" class="btn btn-secondary hidden" href="/api/v1/auth/github">Use it on my own agent (GitHub sign-in)</a>
-        <p id="github-hint" class="key-hint hidden">You get a private workspace. Dexora asks GitHub only for your public profile.</p>
-        <details id="key-entry">
-          <summary>Use an admin key</summary>
-          <form id="key-form">
-            <label for="key-input">Admin key</label>
-            <input type="password" id="key-input" class="input-field" placeholder="dxr_..." autocomplete="off" spellcheck="false" required>
-            <button id="key-submit" class="btn btn-secondary" type="submit">Connect</button>
-            <p class="key-hint">On your own server, this is the <code>DEXORA_ADMIN_KEY</code> you set. The key stays in this tab and is removed when you close it.</p>
-          </form>
-        </details>
+    <!-- Landing page and sign-in, shown while nobody is signed in -->
+    <div id="key-screen" class="land">
+      <div id="land-edge" class="land-edge"></div>
+      <header class="land-nav" id="land-nav">
+        <a class="land-brand" href="#/" data-scroll="land-top" aria-label="Dexora, top of the page"><span aria-hidden="true">◈</span> Dexora</a>
+        <nav id="land-menu" class="land-links" aria-label="Landing page">
+          <a href="#how" data-scroll="how">Explore</a>
+          <a href="#steps" data-scroll="steps">Product</a>
+          <a href="https://github.com/parshvi1508/Dexora/blob/master/docs/guide.md" rel="noopener">Docs</a>
+          <a href="https://github.com/parshvi1508/Dexora" rel="noopener">GitHub</a>
+          <a class="land-menu-start" href="#access" data-scroll="access">Get Started</a>
+        </nav>
+        <div data-theme-menu></div>
+        <a class="land-start" href="#access" data-scroll="access">Get Started</a>
+        <button id="land-burger" class="land-burger" type="button" aria-expanded="false" aria-controls="land-menu" aria-label="Menu"><span></span><span></span></button>
+      </header>
+
+      <div class="land-message">
+        <p id="key-message" class="hidden" role="alert"></p>
+        <button id="key-message-close" type="button" aria-label="Close the message">×</button>
       </div>
-    </section>
+
+      <section id="land-top" class="hero" aria-labelledby="key-title">
+        <div class="scene hero-scene" aria-hidden="true">
+          <picture>
+            <source media="(max-width: 640px)" srcset="../assets/web/AETHERIA2-portrait.webp">
+            <img src="../assets/web/AETHERIA2.webp" alt="" width="1920" height="1072" fetchpriority="high">
+          </picture>
+        </div>
+        <div class="hero-copy">
+          <p class="hero-eyebrow">A world of AI investigation</p>
+          <h1 id="key-title"><span class="hero-line">Your agent made a decision.</span> <span class="hero-line hero-line-accent">Let's find out why.</span></h1>
+          <p class="hero-lead">Follow the traces. Examine the evidence. Discover what caused your AI agent to behave unexpectedly.</p>
+          <div class="hero-cta">
+            <div id="demo-entry" class="hero-buttons hidden">
+              <button id="btn-own-prompt" class="btn btn-primary land-btn" type="button">Start an investigation <span aria-hidden="true">→</span></button>
+              <button id="btn-demo-start" class="btn land-btn land-btn-quiet" type="button">Explore the demo</button>
+            </div>
+            <div id="access-entry" class="hero-buttons hidden">
+              <a class="btn btn-primary land-btn" href="#access" data-scroll="access">Get Started <span aria-hidden="true">→</span></a>
+            </div>
+            <p id="demo-hint" class="hero-micro hidden">No installation required <span aria-hidden="true">·</span> Start with an example</p>
+          </div>
+        </div>
+        <div class="companion">
+          <p id="companion-says" class="companion-says" role="status"></p>
+          <button id="companion" class="companion-frame" type="button" aria-label="Ask the guide">
+            <video data-ambient muted loop playsinline preload="none" poster="../assets/web/companion.webp" src="../assets/web/companion.mp4" width="380" height="438" tabindex="-1" aria-hidden="true"></video>
+          </button>
+        </div>
+        <a class="scroll-cue" href="#how" data-scroll="how" aria-label="Scroll to how it works"><span aria-hidden="true"></span></a>
+      </section>
+
+      <section id="how" class="chapter" aria-labelledby="how-title">
+        <div class="scene chapter-scene" aria-hidden="true">
+          <picture>
+            <source media="(max-width: 640px)" srcset="../assets/web/AETHERIA3-portrait.webp">
+            <img src="../assets/web/AETHERIA3.webp" alt="" width="1920" height="1072" loading="lazy">
+          </picture>
+        </div>
+        <div class="chapter-body">
+          <h2 id="how-title" data-reveal><span>Every strange decision has a story.</span> <span class="hero-line-accent">Dexora helps you discover it.</span></h2>
+          <p class="chapter-lead" data-reveal>A trace shows what your agent did. Dexora shows why, by asking the model again without one part of the prompt at a time.</p>
+          <div id="steps" class="trail">
+            <svg class="trail-line" viewBox="0 0 100 300" preserveAspectRatio="none" aria-hidden="true"><path d="M50 0 C50 28 16 14 16 60 S84 92 84 150 S16 182 16 238 S50 270 50 300"/></svg>
+            <ol>
+              <li data-reveal><h3>Bring the wrong decision.</h3><p>Paste the prompt, or record your agent with a few lines of code.</p></li>
+              <li data-reveal><h3>Ask Why?</h3><p>You see the rule, memory or document behind it.</p></li>
+              <li data-reveal><h3>Fix it, and keep it fixed.</h3><p>Change the prompt here, see what the agent does now, and save it as a test.</p></li>
+            </ol>
+          </div>
+          <div id="access" class="access" data-reveal>
+            <h2>Use it on your own agent</h2>
+            <a id="github-entry" class="btn btn-primary land-btn hidden" href="/api/v1/auth/github">Sign in with GitHub</a>
+            <p id="github-hint" class="access-hint hidden">You get a private workspace. Dexora asks GitHub only for your public profile.</p>
+            <details id="key-entry">
+              <summary>Use an admin key</summary>
+              <form id="key-form">
+                <label for="key-input">Admin key</label>
+                <input type="password" id="key-input" class="input-field" placeholder="dxr_..." autocomplete="off" spellcheck="false" required>
+                <button id="key-submit" class="btn btn-secondary" type="submit">Connect</button>
+                <p class="access-hint">On your own server, this is the <code>DEXORA_ADMIN_KEY</code> you set. The key stays in this tab and is removed when you close it.</p>
+              </form>
+            </details>
+          </div>
+        </div>
+      </section>
+    </div>
 
     <!-- Hero, on the Runs page only -->
     <section id="hero-landing" class="hero-section" aria-label="Overview">
@@ -296,6 +357,7 @@
           <a id="link-docs" class="footer-link" href="/docs">API docs</a>
           <span class="footer-divider" aria-hidden="true">·</span>
           <a class="footer-link" href="https://github.com/parshvi1508/Dexora" rel="noopener">GitHub</a>
+          <div data-theme-menu="up"></div>
         </div>
       </div>
     </footer>
