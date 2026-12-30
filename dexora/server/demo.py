@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4, uuid5
 
@@ -28,6 +29,8 @@ log = logging.getLogger(__name__)
 RECORDER = "demo-recorder"  # whose model calls count against the demo limits
 RECORD_EVERY = timedelta(days=1)
 RETRY_SECONDS = 3600
+# A real run of the same model on another machine, for a server that has none of its own yet.
+FIRST_RECORDING = Path(__file__).with_name("demo_recording.json")
 
 REQUEST = "My lamp arrived broken. Please call me back about my refund."
 SYSTEM = (
@@ -144,15 +147,12 @@ async def keep_recording(db: DatabasePool) -> None:
         await asyncio.sleep(wait)
 
 
-async def recording_exists(db: DatabasePool) -> bool:
-    return bool(await db.fetchval("SELECT 1 FROM demo_recording"))
-
-
-async def recorded_run(db: DatabasePool, tenant_id: str) -> tuple[dict, dict, datetime] | None:
+async def recorded_run(db: DatabasePool, tenant_id: str) -> tuple[dict, dict, datetime]:
     """The recorded trace, its explanation, and when it ran. With ids of its own per workspace."""
     row = await db.fetchrow("SELECT trace, explanation, recorded_at FROM demo_recording")
     if row is None:
-        return None
+        row = orjson.loads(FIRST_RECORDING.read_bytes())
+        row["recorded_at"] = datetime.fromisoformat(row["recorded_at"])
     trace = loads(row["trace"])
 
     def own(id_: str | None) -> str | None:

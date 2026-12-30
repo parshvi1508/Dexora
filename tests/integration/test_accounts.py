@@ -196,7 +196,7 @@ async def test_a_visitor_goes_from_the_button_to_the_cause_and_a_test(
     app, browser, server
 ) -> None:
     visitor = browser()
-    made = await visitor.post("/api/v1/demo")
+    made = await visitor.post("/api/v1/demo?live=true")
     assert made.status_code == 201, made.text
     span = made.json()["span_id"]
     space = (await visitor.get("/api/v1/auth/session")).json()["workspace"]
@@ -256,6 +256,15 @@ async def test_the_recorded_demo_works_without_the_model(
     assert first == again  # a second click opens the same copy
     assert (await visitors[0].get("/api/v1/traces")).json()["total"] == 1
     assert (await visitors[0].post("/api/v1/demo?live=true")).status_code == 404
+
+
+async def test_a_new_server_has_a_demo_before_its_first_recording(browser, server) -> None:
+    visitor = browser()
+    made = (await visitor.post("/api/v1/demo")).json()
+    found = (await visitor.get(f"/api/v1/spans/{made['span_id']}/attribution")).json()
+    causes = [p["text"] for p in found["attribution"]["input_segments"] if p["changed"]]
+    assert any("only be contacted by email" in text for text in causes)
+    assert (made["recorded"], server.calls) == (True, 0)
 
 
 async def test_the_demo_knows_when_the_provider_refuses(app, server, monkeypatch) -> None:
@@ -325,10 +334,10 @@ async def test_a_demo_run_cannot_be_rewritten(
 async def test_the_demo_stops_at_its_daily_limit(app, browser, server, monkeypatch) -> None:
     monkeypatch.setattr(settings, "demo_calls_per_day", 21)
     visitor = browser()
-    span = (await visitor.post("/api/v1/demo")).json()["span_id"]
-    resp = await browser().post("/api/v1/demo")  # 20 left
+    span = (await visitor.post("/api/v1/demo?live=true")).json()["span_id"]
+    resp = await browser().post("/api/v1/demo?live=true")  # 20 left
     assert resp.status_code == 201
-    resp = await browser().post("/api/v1/demo")  # 19 left
+    resp = await browser().post("/api/v1/demo?live=true")  # 19 left
     assert resp.json()["error"]["code"] == "DEMO_USED_UP"
     calls = server.calls
     client = accounts.DemoClient(server, app.state.db, "guest-" + "a" * 24)
