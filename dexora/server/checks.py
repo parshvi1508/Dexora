@@ -15,6 +15,8 @@ from uuid import UUID
 import httpx
 import orjson
 
+from dexora.server.accounts import delete_old_guests, judge_key
+from dexora.server.core.auth import is_signup
 from dexora.server.core.blob import BlobStore
 from dexora.server.core.config import settings
 from dexora.server.core.db import DatabasePool
@@ -192,7 +194,7 @@ async def _run_check(
     attempt: int,
     lock: datetime,
 ) -> None:
-    from dexora.server.engines.faithfulness import JudgeError, check_faithfulness
+    from dexora.server.engines.faithfulness import JudgeError, check_faithfulness, own_key
 
     question = answer = None
     try:
@@ -203,8 +205,17 @@ async def _run_check(
                 db, trace_id, lock, "skipped", error=reason, question=question, answer=answer
             )
             return
-        async with asyncio.timeout(CHECK_TIMEOUT_SECONDS):
-            result = await check_faithfulness(question or "", answer, documents)
+        key = await judge_key(db, tenant_id)
+        if key is None:
+            await _finish(db, trace_id, lock, "skipped", error="this workspace has no judge key",
+                          question=question, answer=answer)  # fmt: skip
+            return
+        token = own_key.set(key)
+        try:
+            async with asyncio.timeout(CHECK_TIMEOUT_SECONDS):
+                result = await check_faithfulness(question or "", answer, documents)
+        finally:
+            own_key.reset(token)
     except Exception as exc:
         known = isinstance(exc, (JudgeError, PayloadUnavailable, TimeoutError))
         retryable = getattr(exc, "retryable", True)
@@ -234,7 +245,9 @@ async def _run_check(
         return
 
     data = result.to_dict()
-    alert = data["verdict"] == "unsupported" and bool(settings.alert_webhook_url)
+    # The webhook is the operator's. Text of someone else's workspace must not go there.
+    wants_alert = bool(settings.alert_webhook_url) and not is_signup(tenant_id)
+    alert = data["verdict"] == "unsupported" and wants_alert
     saved = await _finish(
         db, trace_id, lock, "completed", question=question, answer=answer, result=data, alert=alert
     )
@@ -423,6 +436,7 @@ async def run_workers(db: DatabasePool, blob: BlobStore, notify: Notify) -> None
     async def retention() -> bool:
         if removed := await apply_retention(db, blob, settings.retention_days):
             log.info("retention: deleted %d traces", removed)
+        await delete_old_guests(db, blob)
         await asyncio.sleep(3600)
         return True
 

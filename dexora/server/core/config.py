@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     log_level: str = "info"
     debug: bool = False
     cors_origins: str = "http://localhost:3000,http://localhost:8000"
-    # Raw admin key (dxr_...) registered at startup; set as an HF Space secret.
+    # Raw admin key (dxr_...) registered at startup.
     dexora_admin_key: str = ""
     xai_timeout_seconds: int = 30
     xai_max_concurrent: int = 5
@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     # Delete traces older than this many days. 0 keeps everything.
     retention_days: int = 0
 
-    # R2 blob store for offloaded payloads (SPEC 18, ADR-042)
+    # R2 blob store for offloaded payloads (SPEC 18)
     r2_account_id: str = ""
     r2_access_key_id: str = ""
     r2_secret_access_key: str = ""
@@ -76,6 +76,22 @@ class Settings(BaseSettings):
     ingest_rate_limit_per_minute: int = 6000
     # Only enable behind a proxy that overwrites X-Forwarded-For.
     trust_proxy_headers: bool = False
+
+    # Sign-in with GitHub (SPEC 26). Off while one is empty.
+    github_client_id: str = ""
+    github_client_secret: str = ""
+    session_days: int = 14
+    # Encrypts the model keys of workspaces. Changing it makes the stored ones unreadable.
+    secret_key: str = ""
+    workspace_mb_per_day: int = 5  # recorded data of one signed-up workspace
+    # The demo agent and its Why? are paid with XAI_LLM_API_KEY. Model calls a day; 0 turns it off.
+    demo_calls_per_day: int = 0
+    demo_calls_per_workspace: int = 45
+    # Langfuse servers that runs may be imported from, separated by commas.
+    langfuse_urls: str = (
+        "https://cloud.langfuse.com,https://us.cloud.langfuse.com,"
+        "https://jp.cloud.langfuse.com,https://hipaa.cloud.langfuse.com"
+    )
 
     @model_validator(mode="after")
     def _share_provider_key(self) -> Self:

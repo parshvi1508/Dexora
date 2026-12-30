@@ -1,5 +1,7 @@
 # ADR-037: Cloud Deployment Strategy (Free Tier)
 
+> **Replaced by ADR-070 (30 December 2026)**: the API runs on Render, not Railway. Neon and Upstash stayed. The limits below are from the time of writing.
+
 ## Context
 Dexora runs locally via Docker Compose. For portfolio demonstration and recruiter access, it needs a public URL. Budget is zero.
 

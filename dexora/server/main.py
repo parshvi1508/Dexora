@@ -151,7 +151,7 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=cors_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-API-Key", "X-Request-Id"],
     )
 
@@ -213,17 +213,23 @@ def create_app() -> FastAPI:
             request_metrics[path] = samples[-MAX_METRIC_SAMPLES:]
         return response
 
+    from dexora.server.api.account import router as account_router
     from dexora.server.api.admin import router as admin_router
     from dexora.server.api.attributions import router as attr_router
     from dexora.server.api.checks import router as checks_router
     from dexora.server.api.drift import router as drift_router
+    from dexora.server.api.imports import router as imports_router
     from dexora.server.api.kaggle import router as kaggle_router
     from dexora.server.api.keys import router as keys_router
     from dexora.server.api.observability import router as observability_router
     from dexora.server.api.replay import router as replay_router
     from dexora.server.api.router import router as inference_router
+    from dexora.server.api.tests import router as tests_router
     from dexora.server.api.traces import router as traces_router
 
+    app.include_router(account_router, prefix="/api/v1", tags=["account"])
+    app.include_router(imports_router, prefix="/api/v1", tags=["import"])
+    app.include_router(tests_router, prefix="/api/v1", tags=["tests"])
     app.include_router(checks_router, prefix="/api/v1", tags=["checks"])
     app.include_router(keys_router, prefix="/api/v1", tags=["keys"])
     app.include_router(kaggle_router, prefix="/api/v1", tags=["kaggle"])

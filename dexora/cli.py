@@ -11,6 +11,10 @@ def main() -> int:
 
         print(__version__)
         return 0
+    if sys.argv[1:2] == ["test"]:
+        from dexora.testing import run as run_tests
+
+        return run_tests(sys.argv[2:])
     if sys.argv[1:] == ["mcp"]:
         try:
             from dexora.mcp_server import run

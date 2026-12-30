@@ -14,7 +14,7 @@ Plain PostgreSQL with B-tree index on started_at DESC. No TimescaleDB.
 ## Edge Cases
 - Growth beyond 1M traces: add table partitioning by month (plain PG feature)
 - Time-range queries: B-tree index sufficient up to ~10M rows
-- Supabase: TimescaleDB not available on free tier anyway
+- Works on any Postgres host. Production is Neon (ADR-070)
 
 | Gain | Cost |
 |------|------|

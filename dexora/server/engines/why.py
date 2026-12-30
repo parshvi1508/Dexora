@@ -11,12 +11,16 @@ import logging
 import re
 import uuid
 from collections import Counter
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field, replace
 from itertools import combinations
 from typing import Any
+from urllib.parse import urlsplit
 
 import orjson
 
+from dexora.server import accounts
 from dexora.server.core.blob import BlobStore
 from dexora.server.core.config import settings
 from dexora.server.core.db import DatabasePool
@@ -75,6 +79,10 @@ class Call:
     question: str | None = None
     tenant_id: str = ""
     truncated: bool = False
+    is_demo: bool = False
+    # Set by paid(). Without it, the server's own endpoint is used.
+    client: Any = None
+    slots: asyncio.Semaphore | None = None
 
 
 # --- the recorded call --------------------------------------------------------
@@ -162,7 +170,7 @@ async def load_call(db: DatabasePool, blob: BlobStore | None, span_id: uuid.UUID
     row = await db.fetchrow(
         """SELECT s.trace_id, s.tenant_id, s.span_type, s.started_at, s.model, s.metadata,
                   s.input_data, s.output_data, s.payload_url, s.payload_inline,
-                  t.metadata AS trace_metadata
+                  t.metadata AS trace_metadata, t.is_demo
            FROM spans s JOIN traces t ON t.id=s.trace_id WHERE s.id=$1""",
         span_id,
     )
@@ -207,7 +215,29 @@ async def load_call(db: DatabasePool, blob: BlobStore | None, span_id: uuid.UUID
         question=question if isinstance(question, str) else None,
         tenant_id=row["tenant_id"],
         truncated=bool(metadata.get("truncated")),
+        is_demo=row["is_demo"],
     )
+
+
+@asynccontextmanager
+async def paid(db: DatabasePool, call: Call) -> AsyncIterator[Call]:
+    """The call with the client that its tenant pays for (SPEC 26). Raises NotReplayable."""
+    who = await accounts.payer(db, call.tenant_id, call.is_demo)
+    if who.kind == "nobody":
+        raise NotReplayable(who.reason)
+    if who.kind == "own":
+        # Its own slots: a rate limit of one team must not hold up the others.
+        client = accounts.own_client(who)
+        try:
+            yield replace(
+                call, client=client, slots=asyncio.Semaphore(settings.xai_max_concurrent)
+            )
+        finally:
+            await client.close()
+    elif who.kind == "demo":
+        yield replace(call, client=accounts.DemoClient(_llm, db, call.tenant_id))
+    else:
+        yield call
 
 
 # --- parts of the prompt ------------------------------------------------------
@@ -377,9 +407,11 @@ class Reference:
 
 async def _run(call: Call, messages: list[dict], model: str | None = None) -> Decision | None:
     """One repetition, or None when the model gave no usable answer."""
-    async with _slots:
+    async with call.slots or _slots:
         try:
-            message = await _llm.chat(model or call.model, messages, call.tools, call.params)
+            message = await (call.client or _llm).chat(
+                model or call.model, messages, call.tools, call.params
+            )
         except ChatError as exc:
             if exc.fatal:
                 raise NotReplayable(str(exc)) from exc
@@ -427,7 +459,7 @@ async def _test(call: Call, reference: Reference, parts: list[Part]) -> dict[str
 
 async def explain(call: Call) -> dict[str, Any]:
     """Which parts of the prompt changed the decision. Raises NotReplayable."""
-    if not _llm.configured:
+    if not (call.client or _llm).configured:
         raise NotReplayable("No model endpoint is configured. Set XAI_LLM_API_KEY on the server.")
     parts = split_parts(call)
     controls = await _repeat(call, call.messages, RUNS)
@@ -489,6 +521,60 @@ def _influence(result: dict[str, Any], retrieved: list[int]) -> dict[str, Any] |
     return data
 
 
+# --- what it will cost ---------------------------------------------------------
+
+# USD per million tokens, input and output. Source: console.groq.com/docs/models, 30 Dec 2026.
+LIST_PRICES = {
+    ("api.groq.com", "openai/gpt-oss-20b"): (0.17, 0.36),
+    ("api.groq.com", "openai/gpt-oss-120b"): (0.33, 0.71),
+}
+CHARS_PER_TOKEN = 4
+
+
+def estimate(call: Call, url: str) -> dict[str, Any]:
+    """Model calls and tokens that explain() needs. The most, when every part seems to matter."""
+    parts = split_parts(call)
+    tested = tested_parts(parts)
+    several = sum(parts[n].kind == "retrieved" for n in tested) > 1
+    fewest = RUNS + len(tested)
+    most = RUNS + RUNS * len(tested) + (RUNS if several else 0)
+    given = len(orjson.dumps([call.messages, call.tools])) // CHARS_PER_TOKEN + 1
+    answer = len(orjson.dumps([call.recorded.text, call.recorded.calls])) // CHARS_PER_TOKEN + 1
+    price = LIST_PRICES.get((urlsplit(url).hostname or "", call.model))
+    usd = most * (given * price[0] + answer * price[1]) / 1_000_000 if price else None
+    return {
+        "model": call.model,
+        "decision": call.recorded.summary(),
+        "question": call.question,
+        "parts": len(parts),
+        "calls_min": fewest,
+        "calls_max": most,
+        "tokens_max": most * (given + answer),
+        "usd_max": usd,
+    }
+
+
+async def preview(db: DatabasePool, span_id: uuid.UUID, blob: BlobStore | None = None) -> dict:
+    """What Why? on this step would cost and who pays. Makes no model call."""
+    try:
+        call = await load_call(db, blob, span_id)
+    except NotReplayable as exc:
+        return {"possible": False, "reason": str(exc)}
+    if call is None:
+        return {"possible": False, "reason": "This step does not exist."}
+    who = await accounts.payer(db, call.tenant_id, call.is_demo)
+    cost = estimate(call, who.url)
+    result = {**cost, "paid_by": who.kind, "possible": True, "reason": None}
+    if who.kind == "nobody" or who.kind == "server" and not _llm.configured:
+        result |= {"possible": False, "reason": who.reason or "No model endpoint is configured."}
+    if who.kind == "demo":
+        left = await accounts.demo_calls_left(db, call.tenant_id)
+        result["demo_calls_left"] = left
+        if left < cost["calls_min"]:
+            result |= {"possible": False, "reason": accounts.DEMO_USED_UP}
+    return result
+
+
 # --- used by the API ----------------------------------------------------------
 
 
@@ -502,7 +588,8 @@ async def compute_attribution(
         call = await load_call(db, blob, span_id)
         if call is None:
             return None
-        result = await explain(call)
+        async with paid(db, call) as ready:
+            result = await explain(ready)
     except NotReplayable as exc:
         result = {"status": "error", "error": str(exc), "parts": []}
 
@@ -533,7 +620,8 @@ async def what_if(
     if any(n >= len(parts) for n in remove):
         raise NotReplayable(f"This step has only {len(parts)} parts.")
     removed = [parts[n] for n in sorted(set(remove))]
-    result = await _compare(call, without(call.messages, removed), call.model)
+    async with paid(db, call) as ready:
+        result = await _compare(ready, without(call.messages, removed), call.model)
     return {"span_id": str(span_id), "removed": [asdict(p) for p in removed], **result}
 
 
@@ -544,12 +632,13 @@ async def try_model(
     call = await load_call(db, blob, span_id)
     if call is None:
         return None
-    result = await _compare(call, call.messages, model)
+    async with paid(db, call) as ready:
+        result = await _compare(ready, call.messages, model)
     return {"span_id": str(span_id), "recorded_model": call.model, **result}
 
 
 async def _compare(call: Call, messages: list[dict], model: str) -> dict[str, Any]:
-    if not _llm.configured:
+    if not (call.client or _llm).configured:
         raise NotReplayable("No model endpoint is configured. Set XAI_LLM_API_KEY on the server.")
     runs = await _repeat(call, messages, RUNS, model)
     if not runs:

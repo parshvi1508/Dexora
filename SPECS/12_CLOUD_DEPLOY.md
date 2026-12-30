@@ -1,5 +1,7 @@
 # 12 — Cloud Deployment (Production)
 
+> **Superseded (30 December 2026).** Railway was never used. The API runs on Render, Postgres on Neon, and Redis, which is optional, on Upstash: see ADR-070 and `DEPLOYMENT.md`.
+
 ## Role
 DevOps engineer deploying Dexora to free-tier cloud with custom domain. Replacing Render + Supabase with better alternatives.
 

@@ -1,5 +1,7 @@
 # ADR-010: 3-Tier Caching Strategy
 
+> **Update (30 December 2026)**: Redis is optional, and the ETag for a trace is built. The host is Upstash (ADR-070).
+
 ## Context
 Multiple cache-worthy endpoints with different TTL needs. Redis for shared cache, in-process for hot paths.
 

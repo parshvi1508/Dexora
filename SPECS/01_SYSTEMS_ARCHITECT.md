@@ -1,5 +1,7 @@
 # 01 — Systems Architect
 
+> **Hosting changed (30 December 2026).** The API runs on Render, Postgres on Neon, and Redis, which is optional, on Upstash: see ADR-070 and `DEPLOYMENT.md`.
+
 ## Role
 Senior systems architect designing Dexora's infrastructure. Scalable architecture, minimal implementation that could realistically grow.
 
@@ -17,7 +19,7 @@ Design complete system architecture for an AI agent observability tool with XAI 
 
 ## Constraints (Hard)
 - **Local dev**: i7-8665U, 16GB RAM, no GPU, Windows 11
-- **Deploy**: Free tier only (Supabase PG, Upstash Redis, Render/Railway API)
+- **Deploy**: Free tier only (Neon PG, Upstash Redis, Render API)
 - **No Ollama locally**: XAI inference = Kaggle GPU batch or CPU-friendly lightweight methods
 - **Docker**: Max 3 services (API + PG + Redis). Total memory <4GB
 - **SDK overhead**: <3ms per traced call
@@ -27,7 +29,7 @@ Design complete system architecture for an AI agent observability tool with XAI 
 ## Architecture Decision Records
 
 ### ADR-1: PostgreSQL over SQLite
-SQLite can't handle concurrent writes from async workers. PG free on Supabase. PG also gives: JSONB for flexible trace payloads, full-text search via tsvector, LISTEN/NOTIFY for real-time (free pub/sub). No TimescaleDB — time-series queries use PG indexes + partitioning.
+SQLite can't handle concurrent writes from async workers. PG free on Neon. PG also gives: JSONB for flexible trace payloads, full-text search via tsvector, LISTEN/NOTIFY for real-time (free pub/sub). No TimescaleDB — time-series queries use PG indexes + partitioning.
 
 ### ADR-2: Redis for Pub/Sub + Cache, Not Celery
 Celery = extra worker process + broker overhead. 16GB RAM can't spare it. Instead: Redis pub/sub for async task dispatch, Python asyncio background tasks consume. Same reliability pattern, fewer moving parts. Upstash Redis free tier = 10K commands/day (sufficient for dev + demo).

@@ -29,6 +29,24 @@ python -m evals.causes --model qwen/qwen3.8-27b --effort none --out causes.json
 
 It sends the made-up calls to `XAI_LLM_API_URL`, about 20 to 30 per case. Run it again to continue after a stop. The cases are simple and were written by the authors of Dexora, so a good result shows that the method works, not how it does on real agents.
 
+## Why? on a public dataset
+
+**No result yet.** Until a run is recorded here, do not quote one.
+
+`hotpot.py` uses [HotpotQA](https://hotpotqa.github.io) (distractor setting, validation split). Each question comes with 10 Wikipedia paragraphs, and annotators marked the 2 that hold the answer. The model answers from the paragraphs, and the paragraph **Why?** puts first should be a marked one. If several share first place, the score is the share of marked ones among them.
+
+- **`why_top_is_marked`**: over all answers that were right. A decision that does not repeat, or for which no paragraph is blamed, counts as a miss.
+- **`text_overlap_top_is_marked`**: the same for the paragraph that shares most words with the answer.
+- **`chance`**: 0.2, a paragraph picked at random.
+
+A model may know an answer without the paragraphs. Then none of them is the cause, and blaming none is right, although it counts as a miss here. The first score is therefore a lower bound.
+
+```bash
+python -m evals.hotpot --model openai/gpt-oss-20b --cases 50 --out hotpot.json
+```
+
+One case takes about 20 calls to `XAI_LLM_API_URL`. The questions are read from huggingface.co and not stored here. Run it again to continue after a stop. The questions are a fixed random sample, so nobody can pick the good ones.
+
 # Detector evaluation
 
 **No complete result yet.** Until a full run on RAGTruth is recorded here, do not quote an accuracy for Dexora.

@@ -2,7 +2,7 @@
 
 Dexora shows why an AI agent chose a tool or an answer.
 
-You run it on your own machine or server. The SDK records every step of your agent. On a step where a model decided, ask **Why?** Dexora then repeats that call without one part of the prompt at a time, and shows which part changed the decision.
+Use it on a server you run, or on a hosted copy where you sign in with GitHub. The SDK records every step of your agent, or you import runs from Langfuse. On a step where a model decided, ask **Why?** Dexora then repeats that call without one part of the prompt at a time, and shows which part changed the decision.
 
 Example: a support agent sends an email to a customer who asked for a phone call. Dexora repeats the call without the memory "User prefers email". The agent now calls. That memory was the cause.
 
@@ -10,6 +10,7 @@ Example: a support agent sends an email to a customer who asked for a phone call
 |---|---|
 | Runs | What did the agent do, step by step? |
 | Why? | Which part of the prompt made it decide that, and what happens without it? |
+| Tests | Does a decision you fixed stay right? |
 | Drift | Does it still use its tools as it did before? |
 | Checks | Which claims in an answer do the retrieved documents not support? |
 
@@ -17,14 +18,15 @@ A run also shows which steps look easy enough for a smaller model, with a button
 
 ## Limits
 
-- **Why? costs model calls.** One explanation often takes 15 or more calls to `XAI_LLM_API_URL`, and sends the recorded prompt there. On 30 December 2026 the free Groq plan allowed 100 requests a day per model, which is about five explanations.
-- **It needs the same model.** That URL must serve the model your agent used. Dexora does not use another model in its place.
+- **Why? costs model calls.** One explanation often takes 15 or more calls, and sends the recorded prompt to the model provider. The page shows the number of calls, and a price when it is known, before you start. On 30 December 2026 the free Groq plan allowed 100 requests a day per model, which is about five explanations.
+- **It needs the same model.** The endpoint must serve the model your agent used. Dexora does not use another model in its place.
 - **It needs a decision that repeats.** If the unchanged prompt gives another result now, Dexora says so and blames nothing.
 - **It tests at most 12 parts, one at a time.** Parts that only matter together are missed, except retrieved documents, which are also removed all at once.
 - **Accuracy is not proven.** The test methods and results so far are in [evals/README.md](https://github.com/parshvi1508/Dexora/blob/master/evals/README.md). The judge behind Checks raised many false alarms in a partial test, so use a check as a hint where to look.
 - **Checks compare with the documents, not the truth.** They run after the answer was given, and do not block it.
 - **Long text is cut.** The SDK keeps the first 32,000 characters of each document and 200 documents per retrieval.
-- **Tenants, not logins.** Each API key belongs to one tenant and sees only that tenant's data. There are no user accounts, passwords or roles inside a tenant: everyone with its admin key sees all of its runs.
+- **One person per workspace.** Signing in with GitHub gives you a private workspace. There are no shared workspaces or roles yet. A team can share an admin key, and everyone with it sees all runs of that team.
+- **One step at a time.** Dexora explains a single model call. It does not find a cause that sits in an earlier step.
 
 ## Install
 
@@ -36,7 +38,7 @@ This is the SDK (Python 3.11 or later, two dependencies). It sends traces to a D
 
 | Install | Adds |
 |---|---|
-| `dexora` | SDK: `init`, `log_rag`, `trace` |
+| `dexora` | SDK: `init`, `log_rag`, `trace`, and the `dexora test` command |
 | `dexora[langchain]` | LangChain callback handler |
 | `dexora[otel]` | OpenTelemetry span processor |
 | `dexora[mcp]` | `dexora mcp`, for coding agents |
@@ -163,6 +165,27 @@ uvicorn dexora.server.main:create_app --factory --port 8000
 dexora create-key --scope ingest --name myapp
 ```
 
+## Import from Langfuse
+
+On the **Connect** page, choose your Langfuse region and enter the public and secret key of a project. Dexora copies its latest runs, at most 20 at a time. The keys are used once and not stored. Importing again adds only new runs.
+
+- It needs Langfuse Cloud, or a self-hosted Langfuse version 4 whose address is in `LANGFUSE_URLS`.
+- **Why?** works on model calls that Langfuse recorded with their messages and model name.
+- The import is tested against made-up answers in the documented format, not yet against a real Langfuse project.
+
+## Keep a decision right
+
+When **Why?** found a cause, choose **Keep this as a test** and say what the right decision is. The test repeats the call without that part three times and passes only when every run is right.
+
+```bash
+export DEXORA_ENDPOINT=http://localhost:8000
+export DEXORA_ADMIN_KEY=dxr_YOUR_ADMIN_KEY
+dexora test                       # exit code 1 when a decision is wrong, 2 when a test could not run
+dexora test --system prompt.txt   # try a new system prompt first
+```
+
+Each test costs three model calls per run.
+
 ## Use it in your app
 
 ### LangChain and LangGraph
@@ -248,12 +271,12 @@ The agent can list runs, read their steps, ask why, repeat a step without some p
 A key reads and writes the data of one tenant. A new name makes a new tenant:
 
 ```bash
-# Or in the page: Keys > Create key > Team. The team's admin key can then manage its own keys.
+# Or in the page: Connect > Create key > Team. The team's admin key can then manage its own keys.
 dexora create-key --tenant acme --scope ingest --name acme-app
 dexora create-key --tenant acme --scope admin --name acme-team
 ```
 
-With Docker, put `docker compose exec api python -m dexora.server.cli` in place of `dexora`. Without `--tenant`, a key belongs to `default`, as do all keys and traces from before this feature.
+With Docker, put `docker compose exec api python -m dexora.server.cli` in place of `dexora`. Someone who signs in with GitHub gets a tenant of their own. Without `--tenant`, a key belongs to `default`, as do all keys and traces from before this feature.
 
 - Another tenant's trace answers 404, also when the caller knows its id.
 - An admin key of `default` runs the server: only it can read server metrics and the failed-job queue. It does not see the traces of other tenants.
@@ -269,6 +292,9 @@ Set these in `.env`, then run `docker compose up -d` again. [.env.example](https
 | `DEXORA_ADMIN_KEY` | required | Opens the UI. Starts with `dxr_` |
 | `XAI_LLM_API_URL` | Groq | Where **Why?** repeats calls. Must serve your agent's models |
 | `XAI_LLM_API_KEY` | `JUDGE_API_KEY` if both URLs have the same host | Its key |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | empty | Sign in with GitHub. See [DEPLOYMENT.md](https://github.com/parshvi1508/Dexora/blob/master/DEPLOYMENT.md) |
+| `SECRET_KEY` | empty | Encrypts the model keys that workspaces save |
+| `DEMO_CALLS_PER_DAY` | `0` | Model calls visitors may spend on the demo. `0` hides it |
 | `AUTO_ATTRIBUTION_ENABLED` | `false` | Explain failed and some other runs without a click |
 | `DRIFT_MIN_SAMPLES` | `20` | Runs a drift baseline needs |
 | `JUDGE_ENABLED` | `false` | Check answers. Sends their text to `JUDGE_API_URL` |
@@ -285,11 +311,11 @@ Set these in `.env`, then run `docker compose up -d` again. [.env.example](https
 
 - Dexora listens only on your own machine by default. Before you open it to a network, put an HTTPS proxy in front, because keys are sent with every request.
 - Give apps ingest keys. Keep admin keys for people.
-- The browser keeps the admin key only until the tab closes. The live-update connection carries it in its URL (`/api/v1/ws/traces?token=`), so keep that path out of your proxy's access logs.
+- After signing in with GitHub, the browser holds a session cookie that scripts cannot read. It ends after 14 days or when you sign out. An admin key stays in the browser only until the tab closes. The live-update connection carries it in its URL (`/api/v1/ws/traces?token=`), so keep that path out of your proxy's access logs.
 - The SDK redacts common patterns such as email addresses and API keys before sending. It misses things. Do not send text you may not store.
 - PAN, Aadhaar (written in groups of four, or after the word Aadhaar) and common UPI ids are redacted. Names, postal addresses, dates of birth and IP addresses are not.
 - To replace the admin key, change `DEXORA_ADMIN_KEY` and restart. The old one stops working.
-- Traces are stored in plain text in Postgres. You can delete one in the UI, or set `RETENTION_DAYS`.
+- Model keys of workspaces are encrypted. Traces are stored in plain text in Postgres. You can delete one in the UI, or set `RETENTION_DAYS`.
 
 ## Problems
 

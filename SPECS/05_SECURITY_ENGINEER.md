@@ -1,5 +1,7 @@
 # 05 — Security Engineer
 
+> **Hosting changed (30 December 2026).** The API runs on Render, Postgres on Neon, and Redis, which is optional, on Upstash: see ADR-070 and `DEPLOYMENT.md`. Sign-in is in ADR-069.
+
 ## Role
 Senior security engineer auditing Dexora for production vulnerabilities. Secure-by-default implementation.
 
@@ -20,7 +22,7 @@ Identify and fix security risks in an observability tool that handles LLM inputs
 | **Spoofing** | Trace ingestion endpoint (no auth MVP) | Fake traces injected | API key auth on /ingest. Rate limiting per key |
 | **Tampering** | JSONB payloads in transit | Modified trace data | HTTPS only. Validate payload schema server-side |
 | **Repudiation** | No audit log for who sent what | Can't trace origin of bad data | Log source IP + API key hash per ingestion |
-| **Info Disclosure** | Traces contain LLM prompts, outputs, possibly PII | Data leak via API or logs | Scrub PII option in SDK. Encryption at rest (Supabase default). No secrets in logs |
+| **Info Disclosure** | Traces contain LLM prompts, outputs, possibly PII | Data leak via API or logs | Scrub PII option in SDK. Encryption at rest (Neon default). No secrets in logs |
 | **DoS** | Unbounded payload size, no rate limit | Server crash/exhaustion | Max payload 1MB. Rate limit 100 req/min per IP. Connection pool limits |
 | **Elevation** | No auth → anyone can read all traces | Full data access | Auth required for read endpoints. Scoped API keys (write-only for SDK, read-write for dashboard) |
 
@@ -46,7 +48,7 @@ Identify and fix security risks in an observability tool that handles LLM inputs
 ### Data Protection
 - [ ] SDK option: `scrub_pii=True` — redact emails, phone numbers, API keys from trace payloads before sending
 - [ ] Server-side: never log full trace payloads (log trace_id + span count only)
-- [ ] PG encryption at rest (Supabase default: AES-256)
+- [ ] PG encryption at rest (Neon default: AES-256)
 - [ ] Redis: no sensitive data in cache keys (use trace_id, not content)
 - [ ] `.env` in .gitignore — NEVER committed
 - [ ] No secrets in Docker image layers
@@ -142,4 +144,4 @@ dexora.configure(
 - Empty Authorization header → 401, not 500
 - CORS preflight (OPTIONS) → no rate limiting on OPTIONS
 - WebSocket reconnection storm after server restart → exponential backoff required from client SDK
-- Supabase PG: connection string contains password → never log DATABASE_URL
+- Neon PG: connection string contains password → never log DATABASE_URL

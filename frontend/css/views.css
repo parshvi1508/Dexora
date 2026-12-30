@@ -568,3 +568,15 @@
 .drift-fill-before { background: var(--text-secondary); }
 .drift-fill-now { background: var(--accent-cyan); }
 .check-inline { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; white-space: nowrap; }
+
+/* ── Sign-in, Connect, Tests ── */
+.key-entry { display: flex; flex-direction: column; gap: 0.5rem; }
+.key-card summary { cursor: pointer; font-size: 0.82rem; color: var(--accent-cyan); }
+.key-card form { display: flex; flex-direction: column; gap: 0.75rem; margin-top: 0.75rem; }
+.guest-bar { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.connect { display: flex; flex-direction: column; gap: 1.25rem; }
+.connect .attr-panel > * + * { margin-top: 0.75rem; }
+.cost { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1rem; margin: 0.9rem 0; font-size: 0.9rem; }
+.cost dt { color: var(--text-secondary); }
+.cost dd { margin: 0; overflow-wrap: anywhere; }
+#tests-content { display: flex; flex-direction: column; gap: 1rem; }

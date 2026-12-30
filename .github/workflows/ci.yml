@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
       deploy:
-        description: "Deploy to Railway after all checks pass (master only)"
+        description: "Trigger a Railway deploy (only for a copy hosted there; the live site is on Render)"
         type: boolean
         default: false
 
@@ -180,7 +180,8 @@ jobs:
         if: always()
         run: docker logs dexora
 
-  # Manual only: a push never deploys.
+  # Only for a copy on Railway. The live site is on Render, which deploys master itself when the
+  # checks above pass (render.yaml).
   deploy:
     if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/master'
     needs: [lint, typecheck, unit-tests, integration-tests, docker-build]

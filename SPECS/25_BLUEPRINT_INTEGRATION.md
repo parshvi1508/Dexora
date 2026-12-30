@@ -1,7 +1,7 @@
 # 25: Back to the blueprint
 
 Dexora is a causal debugger for AI agents (SPEC 00): it shows why an agent chose a tool or an answer.
-Where this file disagrees with SPEC 22 or 24, this file wins.
+Where this file disagrees with SPEC 22 or 24, this file wins. SPEC 26 adds sign-in, import and tests.
 
 ## The flow
 run recorded -> a signal says look here (failed run, unsupported claim, drift) -> **Why?** on an LLM step -> the part of the prompt that changed the decision -> what happens without it.

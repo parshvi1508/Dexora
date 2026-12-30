@@ -1,0 +1,120 @@
+"""Keep a cause that was found as a test, so that the wrong decision cannot come back (SPEC 26)."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import orjson
+
+from dexora.server.core.blob import BlobStore
+from dexora.server.core.db import DatabasePool
+from dexora.server.core.jsonsafe import clean_json, loads
+from dexora.server.engines.why import (
+    RUNS,
+    Call,
+    Decision,
+    NotReplayable,
+    _repeat,
+    load_call,
+    paid,
+    split_parts,
+    without,
+)
+
+MAX_TESTS = 200
+
+
+def judge(decision: Decision, expect: dict) -> str | None:
+    """What is wrong with a decision, or None when it is right."""
+    tools = expect.get("tools")
+    if tools is not None and list(decision.tools) != sorted(tools):
+        return f"called {', '.join(decision.tools) or 'no tool'}, not {', '.join(tools) or 'none'}"
+    said = " ".join([decision.text, orjson.dumps(decision.calls).decode()]).lower()
+    if (need := expect.get("must_contain")) and need.lower() not in said:
+        return f"does not contain {need!r}"
+    if (ban := expect.get("must_not_contain")) and ban.lower() in said:
+        return f"contains {ban!r}"
+    return None
+
+
+def with_system(messages: list[dict], system: str) -> list[dict]:
+    """The messages with another system prompt in the place of the recorded one."""
+    rest = [m for m in messages if m["role"] != "system"]
+    return [{"role": "system", "content": system}, *rest]
+
+
+async def save_test(
+    db: DatabasePool,
+    blob: BlobStore | None,
+    tenant_id: str,
+    span_id: uuid.UUID,
+    name: str,
+    remove: list[int],
+    expect: dict,
+) -> uuid.UUID | None:
+    """Store the call of a step without some parts. None when the workspace is full."""
+    call = await load_call(db, blob, span_id)
+    if call is None:
+        raise NotReplayable("This step does not exist.")
+    parts = split_parts(call)
+    if any(n >= len(parts) for n in remove):
+        raise NotReplayable(f"This step has only {len(parts)} parts.")
+    removed = [parts[n] for n in sorted(set(remove))]
+    stored = {
+        "model": call.model,
+        "messages": without(call.messages, removed),
+        "tools": call.tools,
+        "params": call.params,
+    }
+    return await db.fetchval(
+        """INSERT INTO decision_tests (tenant_id, name, call, removed, expect, is_demo)
+           SELECT $1, $2, $3, $4, $5, $6
+           WHERE (SELECT count(*) FROM decision_tests WHERE tenant_id=$1) < $7
+           RETURNING id""",
+        tenant_id,
+        name,
+        orjson.dumps(clean_json(stored)).decode(),
+        orjson.dumps(clean_json([p.text for p in removed])).decode(),
+        orjson.dumps(clean_json(expect)).decode(),
+        call.is_demo,
+        MAX_TESTS,
+    )
+
+
+async def run_test(
+    db: DatabasePool, tenant_id: str, row: Any, system: str | None, model: str | None
+) -> dict:
+    """Repeat a saved call and judge every run. Raises NotReplayable."""
+    stored, expect = loads(row["call"]), loads(row["expect"])
+    if row["is_demo"] and (system or model):
+        raise NotReplayable("A test of the demo runs only as it was saved.")
+    messages = with_system(stored["messages"], system) if system else stored["messages"]
+    call = Call(
+        model or stored["model"],
+        messages,
+        Decision(),
+        stored["tools"],
+        stored["params"],
+        tenant_id=tenant_id,
+        is_demo=row["is_demo"],
+    )
+    async with paid(db, call) as ready:
+        runs = await _repeat(ready, messages, RUNS)
+    if len(runs) < RUNS:
+        raise NotReplayable("The model did not answer every run. Try again later.")
+    problems = [judge(r, expect) for r in runs]
+    result = {
+        "passed": not any(problems),
+        "right": problems.count(None),
+        "runs": [{**r.summary(), "problem": p} for r, p in zip(runs, problems)],
+        "model": call.model,
+        "changed_system": bool(system),
+    }
+    if not system and not model:  # a trial of something else is not the state of the test
+        await db.execute(
+            "UPDATE decision_tests SET last_result=$2, last_run_at=now() WHERE id=$1",
+            row["id"],
+            orjson.dumps(clean_json(result)).decode(),
+        )
+    return result

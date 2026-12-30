@@ -14,7 +14,7 @@ from dexora.server.core.db import DatabasePool
 from dexora.server.core.errors import error_response, soft_endpoint
 from dexora.server.core.jsonsafe import loads
 from dexora.server.core.redis import attribution_key
-from dexora.server.engines.why import NotReplayable, compute_attribution, what_if
+from dexora.server.engines.why import NotReplayable, compute_attribution, preview, what_if
 from dexora.server.models.attribution import (
     AttributionRequest,
     AttributionResult,
@@ -89,6 +89,18 @@ async def get_attribution(
         "cached": False,
         "computing": computing,
     }
+
+
+@router.get("/spans/{span_id}/attribution/cost", response_model=None)
+@soft_endpoint
+async def attribution_cost(
+    span_id: UUID, request: Request, ctx: AuthContext = Depends(require_admin)
+) -> dict | JSONResponse:
+    """How many model calls an explanation needs, about what they cost, and who pays."""
+    db = request.app.state.db
+    if not await _owns_span(db, span_id, ctx):
+        return error_response(404, "SPAN_NOT_FOUND", "span not found")
+    return await preview(db, span_id, blob=request.app.state.blob)
 
 
 @router.post("/attribution/compute", status_code=202, response_model=None)

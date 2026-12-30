@@ -171,7 +171,7 @@ def row(**kwargs) -> dict:
         "started_at": None, "model": "m", "metadata": "{}", "trace_metadata": "{}",
         "input_data": orjson.dumps({"messages": MESSAGES}).decode(),
         "output_data": '{"tool_calls": [{"name": "send_email", "args": {}}]}',
-        "payload_url": None, "payload_inline": True, **kwargs,
+        "payload_url": None, "payload_inline": True, "is_demo": False, **kwargs,
     }  # fmt: skip
 
 

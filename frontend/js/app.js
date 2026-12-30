@@ -2,10 +2,11 @@ import * as api from './api.js';
 import { attributionReady, loadAttribution, resetAttribution } from './attribution.js';
 import { loadCheckDetail, loadChecks, refreshChecks, resetChecks, setCheckAgent } from './checks.js';
 import { initParticles, toast } from './components.js';
-import { byId, num, show } from './dom.js';
+import { byId, num, pick, show } from './dom.js';
 import { loadDrift, resetDrift } from './drift.js';
 import { loadHealth } from './health.js';
-import { loadKeys, resetKeys } from './keys.js';
+import { loadConnect, resetConnect } from './connect.js';
+import { loadTests, resetTests } from './tests.js';
 import { getCurrentView, handleRoute, leavePage, register } from './router.js';
 import { resetTry } from './try.js';
 import { loadTraceDetail, loadTraces, refreshTraces, resetTraces, setTraceFilter } from './traces.js';
@@ -13,6 +14,11 @@ import { loadTraceDetail, loadTraces, refreshTraces, resetTraces, setTraceFilter
 const KEY_FORMAT = /^dxr_[\x21-\x7e]+$/;
 const REFUSED = {
   401: 'Dexora did not accept that key. It may be mistyped, revoked, or from another server.',
+  signin: {
+    cancelled: 'You did not finish signing in with GitHub.',
+    expired: 'That sign-in was too old. Try again.',
+    failed: 'GitHub did not answer as expected. Try again in a minute.',
+  },
   403: 'That key is not an admin key. Ingest keys can only send traces; this page needs a key with admin scope.',
 };
 
@@ -25,29 +31,31 @@ register('#/traces', 'view-traces', 'traces', () => { loadTraces(); updateHeroSt
 register('#/drift', 'view-drift', 'drift', () => loadDrift());
 register('#/traces/:id', 'view-detail', 'traces', (p) => loadTraceDetail(p.id));
 register('#/attribution/:id', 'view-attribution', 'traces', (p) => loadAttribution(p.id));
-register('#/keys', 'view-keys', 'keys', () => loadKeys());
+register('#/connect', 'view-keys', 'keys', () => loadConnect());
+register('#/tests', 'view-tests', 'tests', () => loadTests());
 register('#/health', 'view-health', 'health', () => loadHealth());
-window.addEventListener('hashchange', () => { if (api.getApiKey()) handleRoute(); });
+window.addEventListener('hashchange', () => { if (api.isSignedIn()) handleRoute(); });
 
 // ── Key screen ──
 function lock(message = '') {
   api.forgetApiKey();
+  api.forgetWorkspace();
   api.disconnectWs();
   leavePage();
   // Leave nothing readable behind for the next person at this browser.
-  [resetChecks, resetTraces, resetAttribution, resetTry, resetDrift, resetKeys].forEach((reset) => reset());
+  [resetChecks, resetTraces, resetAttribution, resetTry, resetDrift, resetConnect, resetTests].forEach((reset) => reset());
   for (const id of ['filter-check-agent', 'filter-trace-agent']) byId(id).value = '';
   byId('filter-trace-failed').checked = false;
   document.querySelectorAll('dialog').forEach((d) => d.close());
   document.body.classList.add('locked');
   byId('key-input').value = '';
   showKeyMessage(message);
-  byId('key-input').focus();
 }
 
 function unlock() {
   document.body.classList.remove('locked');
   showKeyMessage('');
+  show(byId('guest-bar'), api.getWorkspace()?.kind === 'guest');
   api.connectWs();
   handleRoute();
 }
@@ -70,6 +78,7 @@ byId('key-form').addEventListener('submit', async (e) => {
   api.setApiKey(key);
   try {
     await api.listTraces({ limit: 1 }); // any admin endpoint proves the key
+    await api.loadSession();
     byId('key-input').value = '';
     unlock();
   } catch (err) {
@@ -84,7 +93,36 @@ byId('key-form').addEventListener('submit', async (e) => {
 });
 
 api.onAuthError((status) => lock(REFUSED[status]));
-byId('btn-forget-key').addEventListener('click', () => lock('The key was removed from this browser.'));
+byId('btn-forget-key').addEventListener('click', async () => {
+  try {
+    await api.logout();
+    lock('You are signed out.');
+  } catch (err) {
+    toast(`Could not sign out: ${err.message}`, 'error');
+  }
+});
+
+/** Runs the demo agent now and opens the step where it decided. */
+async function runDemo(button) {
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = 'The agent is running...';
+  try {
+    const run = await api.runDemo();
+    if (!api.isSignedIn()) await api.loadSession();
+    history.replaceState(null, '', `#/attribution/${run.span_id}`);
+    unlock();
+  } catch (err) {
+    if (document.body.classList.contains('locked')) showKeyMessage(err.message);
+    else toast(err.message, 'error');
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+for (const id of ['btn-demo-start', 'btn-demo-run']) {
+  byId(id).addEventListener('click', (e) => runDemo(e.currentTarget));
+}
 
 /** Older versions accepted ?api_key=. URLs end up in history and logs, so drop it unread. */
 function stripKeyFromUrl() {
@@ -142,10 +180,36 @@ function updateHeroStats() {
 }
 
 // ── Boot ──
+/** The reason GitHub sign-in failed, once. */
+function signInProblem() {
+  const url = new URL(window.location.href);
+  const reason = url.searchParams.get('signin');
+  if (!reason) return '';
+  url.searchParams.delete('signin');
+  history.replaceState(null, '', url);
+  return pick(REFUSED.signin, reason, REFUSED.signin.failed);
+}
+
+async function boot(message) {
+  let ways = {};
+  try {
+    ways = await api.loadSession();
+  } catch (err) {
+    message = message || err.message;
+  }
+  show(byId('demo-entry'), Boolean(ways.demo));
+  show(byId('btn-demo-run'), Boolean(ways.demo));
+  for (const id of ['github-entry', 'github-hint', 'guest-signin']) show(byId(id), Boolean(ways.github));
+  byId('key-entry').open = !ways.demo && !ways.github;
+  // Cookies belong to the API's own address, so both links go there.
+  for (const id of ['github-entry', 'guest-signin']) byId(id).href = `${api.API_ORIGIN}/api/v1/auth/github`;
+  if (api.isSignedIn() && !message) unlock();
+  else lock(message);
+}
+
 const keyWasInUrl = stripKeyFromUrl();
 if (window.DEXORA_API_BASE) byId('link-docs').href = `${api.API_ORIGIN}/docs`;
 if (keyWasInUrl) {
-  lock('Keys are no longer accepted in the page address. That address is in your browser history, so replace the key if others use this browser.');
-} else if (api.getApiKey()) unlock();
-else lock();
+  boot('Keys are no longer accepted in the page address. That address is in your browser history, so replace the key if others use this browser.');
+} else boot(signInProblem());
 initParticles();

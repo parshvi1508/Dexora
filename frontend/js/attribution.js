@@ -1,6 +1,7 @@
 import * as api from './api.js';
 import { toast } from './components.js';
 import { byId, errorState, h, isUuid, loadingState, num, pick, str } from './dom.js';
+import { testForm } from './tests.js';
 import { stillHere } from './router.js';
 
 const POLL_MS = 3000;
@@ -82,7 +83,7 @@ export function loadAttribution(spanId) {
     } else if (polls) {
       polls = 0;
       box.replaceChildren(errorState('No result yet. The server log shows whether the computation failed.', load));
-    } else box.replaceChildren(notComputed(compute));
+    } else box.replaceChildren(notComputed(spanId, compute, active));
   }
 
   async function compute() {
@@ -95,7 +96,7 @@ export function loadAttribution(spanId) {
     } catch (err) {
       if (!active()) return;
       toast(`Could not start: ${err.message}`, 'error');
-      box.replaceChildren(notComputed(compute));
+      box.replaceChildren(notComputed(spanId, compute, active));
     }
   }
 
@@ -104,11 +105,44 @@ export function loadAttribution(spanId) {
   load();
 }
 
-function notComputed(compute) {
-  return h('div', { class: 'empty-state' },
-    h('p', {}, 'This step has not been explained yet.'),
-    h('p', { class: 'empty-hint' }, 'Dexora repeats the call on the same model, each time without one part of the prompt. That is often 15 or more calls, sent to XAI_LLM_API_URL.'),
-    h('button', { class: 'btn btn-primary', type: 'button', onClick: compute }, 'Find out why'));
+const PAID_BY = {
+  own: 'Your provider bills these calls to the key on your Connect page.',
+  demo: 'The demo is free for you. The server pays.',
+  server: 'The calls go to the model endpoint of this server.',
+};
+
+/** What the agent decided, and what finding out why will cost, before anything is spent. */
+function notComputed(spanId, compute, active) {
+  const box = h('section', { class: 'attr-panel why-decision' }, loadingState('Looking at this step...'));
+  api.getCost(spanId).then((cost) => {
+    if (active()) box.replaceChildren(...costView(cost, compute));
+  }).catch((err) => {
+    if (active()) box.replaceChildren(errorState(`Could not read this step: ${err.message}`));
+  });
+  return box;
+}
+
+function costView(cost, compute) {
+  const said = cost.decision && [
+    h('h2', {}, 'The agent decided'),
+    cost.question && h('p', { class: 'why-meta wrap' }, `Asked: ${str(cost.question)}`),
+    h('p', { class: 'why-decision-text wrap' }, decisionText(cost.decision))];
+  if (!cost.possible) {
+    return [...(said || []), h('div', { class: 'notice notice-warning' }, h('p', {}, cost.reason || 'This step cannot be explained.'),
+      cost.paid_by === 'nobody' && h('a', { class: 'btn btn-secondary', href: '#/connect' }, 'Add a model key'))].filter(Boolean);
+  }
+  const price = typeof cost.usd_max === 'number'
+    ? `at most about $${cost.usd_max < 0.01 ? cost.usd_max.toFixed(4) : cost.usd_max.toFixed(2)}, plus any hidden reasoning tokens`
+    : 'price unknown for this model';
+  return [...said,
+    h('p', {}, `The prompt has ${num(cost.parts)} parts. Dexora repeats the call without each one to see which part caused this.`),
+    h('dl', { class: 'cost' },
+      h('dt', {}, 'Model calls'), h('dd', {}, `${num(cost.calls_min)} to ${num(cost.calls_max)}`),
+      h('dt', {}, 'Tokens'), h('dd', {}, `up to about ${num(cost.tokens_max).toLocaleString()}`),
+      h('dt', {}, 'Cost'), h('dd', {}, price),
+      h('dt', {}, 'Model'), h('dd', {}, str(cost.model))),
+    h('p', { class: 'why-meta' }, pick(PAID_BY, cost.paid_by, '')),
+    h('button', { class: 'btn btn-primary', type: 'button', onClick: compute }, 'Find out why')].filter(Boolean);
 }
 
 function render(spanId, attr, compute, active) {
@@ -156,6 +190,7 @@ function render(spanId, attr, compute, active) {
         h('p', {}, 'No single document decides, because they back each other up. Without all of them the decision changes.'),
         outcome(together)),
       causes.map((p) => partCard(spanId, p, active)),
+      causes.length > 0 && testForm(spanId, causes, active),
       !causes.length && !together && h('p', { class: 'notice' },
         'No single part changed the decision. The model decides the same way without any one of them.')),
     rest.length > 0 && h('details', { class: 'why-rest' },

@@ -20,6 +20,7 @@ from dexora.server.core.auth import (
     create_api_key,
     list_api_keys,
     require_admin,
+    require_member,
     revoke_api_key,
 )
 from dexora.server.core.errors import error_response, soft_endpoint
@@ -50,7 +51,7 @@ async def list_keys(request: Request, ctx: AuthContext = Depends(require_admin))
 @router.post("/keys", status_code=201, response_model=None)
 @soft_endpoint
 async def create_key(
-    payload: KeyRequest, request: Request, ctx: AuthContext = Depends(require_admin)
+    payload: KeyRequest, request: Request, ctx: AuthContext = Depends(require_member)
 ) -> dict | JSONResponse:
     """Create a key. This answer is the only place where it can be read."""
     tenant_id = payload.tenant_id or ctx.tenant_id

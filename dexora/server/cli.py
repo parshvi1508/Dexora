@@ -85,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     rk = sub.add_parser("revoke-key", help="revoke an API key by id")
     rk.add_argument("id", type=UUID)
     sub.add_parser("mcp", help="serve Dexora to a coding agent over MCP (stdio)")
+    sub.add_parser("test", help="run the saved decision tests (needs only the SDK)")
     args = parser.parse_args(argv)
     if args.cmd == "create-key":
         return asyncio.run(_create_key(args.scope, args.name, args.tenant))

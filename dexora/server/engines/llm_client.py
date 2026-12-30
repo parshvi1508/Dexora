@@ -48,21 +48,28 @@ class BaseLLMClient(ABC):
 
 
 class GroqClient(BaseLLMClient):
-    __slots__ = ("_client", "_url", "_model", "_max_tokens", "_headers", "_resume_at")
+    """Any OpenAI-compatible endpoint: the server's own, or a provider with someone's key."""
 
-    def __init__(self) -> None:
-        self._url = settings.xai_llm_api_url
+    __slots__ = (
+        "_client", "_url", "_key", "_model", "_max_tokens", "_headers", "_resume_at",
+        "_no_temperature",
+    )  # fmt: skip
+
+    def __init__(self, url: str = "", key: str = "") -> None:
+        self._url = url or settings.xai_llm_api_url
+        self._key = key
+        self._no_temperature = False
         self._resume_at = 0.0
         self._model = settings.xai_llm_model
         self._max_tokens = settings.xai_llm_max_tokens
         self._headers = {"Content-Type": "application/json"}
-        if settings.xai_llm_api_key:
-            self._headers["Authorization"] = f"Bearer {settings.xai_llm_api_key}"
+        if key or settings.xai_llm_api_key:
+            self._headers["Authorization"] = f"Bearer {key or settings.xai_llm_api_key}"
         self._client = httpx.AsyncClient(timeout=settings.xai_timeout_seconds)
 
     @property
     def available(self) -> bool:
-        return bool(settings.xai_llm_api_key)
+        return bool(self._key or settings.xai_llm_api_key)
 
     @property
     def configured(self) -> bool:
@@ -74,7 +81,9 @@ class GroqClient(BaseLLMClient):
         self, model: str, messages: list[dict], tools: list[dict], params: dict
     ) -> dict:
         """The message a model answers with. Raises ChatError."""
-        payload = {"temperature": 0.0, **params, "model": model, "messages": messages}
+        payload = {**params, "model": model, "messages": messages}
+        if not self._no_temperature:
+            payload.setdefault("temperature", 0.0)
         if tools:
             payload["tools"] = tools
         else:
@@ -99,10 +108,20 @@ class GroqClient(BaseLLMClient):
                 problem = f"HTTP {resp.status_code} from the model endpoint"
                 if resp.status_code not in RETRYABLE_STATUS:
                     code, text = _error(resp)
+                    # Some models accept only their own temperature. Ours is just a default.
+                    ours = "temperature" in payload and "temperature" not in params
+                    if ours and "temperature" in text:
+                        self._no_temperature = True
+                        del payload["temperature"]
+                        continue
                     if resp.status_code == 404 or "model" in code:
                         raise ChatError(
                             f"The model endpoint does not serve {model!r}, the model of this "
-                            f"step. Set XAI_LLM_API_URL to one that does. ({text})",
+                            + (
+                                f"step. Add a key of a provider that does. ({text})"
+                                if self._key
+                                else f"step. Set XAI_LLM_API_URL to one that does. ({text})"
+                            ),
                             fatal=True,
                         )
                     # A model can fail to write a valid tool call once and succeed the next time.

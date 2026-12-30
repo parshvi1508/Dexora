@@ -11,9 +11,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/theme.css?v=6">
-  <link rel="stylesheet" href="css/components.css?v=6">
-  <link rel="stylesheet" href="css/views.css?v=6">
+  <link rel="stylesheet" href="css/theme.css?v=7">
+  <link rel="stylesheet" href="css/components.css?v=7">
+  <link rel="stylesheet" href="css/views.css?v=7">
 </head>
 <body class="locked">
   <div id="app">
@@ -33,27 +33,39 @@
         <a href="#/drift" class="nav-link" data-view="drift"><span class="nav-link-icon" aria-hidden="true">∿</span> Drift</a>
         <a href="#/checks" class="nav-link" data-view="checks"><span class="nav-link-icon" aria-hidden="true">◈</span> Checks</a>
         <a href="#/try" class="nav-link" data-view="try"><span class="nav-link-icon" aria-hidden="true">◇</span> Try</a>
-        <a href="#/keys" class="nav-link" data-view="keys"><span class="nav-link-icon" aria-hidden="true">⚿</span> Keys</a>
+        <a href="#/tests" class="nav-link" data-view="tests"><span class="nav-link-icon" aria-hidden="true">✓</span> Tests</a>
+        <a href="#/connect" class="nav-link" data-view="keys"><span class="nav-link-icon" aria-hidden="true">⚿</span> Connect</a>
         <a href="#/health" class="nav-link" data-view="health"><span class="nav-link-icon" aria-hidden="true">◎</span> Health</a>
       </div>
       <div class="nav-status">
         <span id="ws-indicator" class="status-dot disconnected" aria-hidden="true"></span>
         <span id="ws-label">offline</span>
-        <button id="btn-forget-key" class="btn btn-ghost" type="button">Forget key</button>
+        <button id="btn-forget-key" class="btn btn-ghost" type="button">Sign out</button>
       </div>
     </nav>
 
     <!-- Key entry -->
     <section id="key-screen" aria-labelledby="key-title">
-      <form id="key-form" class="key-card glass-panel">
-        <h1 id="key-title">Connect to Dexora</h1>
+      <div class="key-card glass-panel">
+        <h1 id="key-title">See why your AI agent did that</h1>
+        <p class="key-hint">Dexora repeats a decision of your agent without one part of its prompt at a time, and shows which part caused it.</p>
         <p id="key-message" class="notice notice-warning hidden" role="alert"></p>
-        <label for="key-input">Admin key</label>
-        <input type="password" id="key-input" class="input-field" placeholder="dxr_..." autocomplete="off" spellcheck="false" required>
-        <button id="key-submit" class="btn btn-primary" type="submit">Connect</button>
-        <p class="key-hint">This is the <code>DEXORA_ADMIN_KEY</code> you set for this server: in <code>.env</code>, or in your host's environment settings.</p>
-        <p class="key-hint">The key stays in this tab and is removed when you close it.</p>
-      </form>
+        <div id="demo-entry" class="key-entry hidden">
+          <button id="btn-demo-start" class="btn btn-primary" type="button">Run the live demo</button>
+          <p class="key-hint">A support agent emails a customer who asked for a call. Find out why. It runs on a real model now, no account needed, and is deleted after a day.</p>
+        </div>
+        <a id="github-entry" class="btn btn-secondary hidden" href="/api/v1/auth/github">Sign in with GitHub</a>
+        <p id="github-hint" class="key-hint hidden">For your own agent. You get a private workspace. Dexora asks GitHub only for your public profile.</p>
+        <details id="key-entry">
+          <summary>Use an admin key</summary>
+          <form id="key-form">
+            <label for="key-input">Admin key</label>
+            <input type="password" id="key-input" class="input-field" placeholder="dxr_..." autocomplete="off" spellcheck="false" required>
+            <button id="key-submit" class="btn btn-secondary" type="submit">Connect</button>
+            <p class="key-hint">On your own server, this is the <code>DEXORA_ADMIN_KEY</code> you set. The key stays in this tab and is removed when you close it.</p>
+          </form>
+        </details>
+      </div>
     </section>
 
     <!-- Hero, on the Runs page only -->
@@ -87,6 +99,10 @@
     </section>
 
     <main id="main">
+      <div id="guest-bar" class="notice guest-bar hidden">
+        <p>You are looking at the live demo. It is deleted after a day.</p>
+        <a id="guest-signin" class="btn btn-secondary hidden" href="/api/v1/auth/github">Sign in to debug your own agent</a>
+      </div>
       <section id="view-checks" class="view">
         <div class="view-body">
           <h1 class="view-title" tabindex="-1">Checks</h1>
@@ -151,6 +167,7 @@
             <label class="check-inline"><input type="checkbox" id="filter-trace-failed"> Failed only</label>
             <button type="submit" class="btn btn-secondary">Filter</button>
             <button type="button" id="btn-refresh-traces" class="btn btn-ghost">↻ Refresh</button>
+            <button type="button" id="btn-demo-run" class="btn btn-secondary hidden">Run demo agent</button>
           </form>
           <p id="trace-total" class="empty-hint"></p>
           <div class="table-wrap glass-panel">
@@ -216,9 +233,16 @@
 
       <section id="view-keys" class="view">
         <div class="view-body">
-          <h1 class="view-title" tabindex="-1">Keys</h1>
-          <p class="empty-hint">Give every person and every app its own key, so that you can remove one without the others.</p>
-          <div id="keys-content"></div>
+          <h1 class="view-title" tabindex="-1">Connect</h1>
+          <div id="connect-content" class="connect"></div>
+        </div>
+      </section>
+
+      <section id="view-tests" class="view">
+        <div class="view-body">
+          <h1 class="view-title" tabindex="-1">Tests</h1>
+          <p class="empty-hint">Decisions that must stay right. A test repeats the saved call three times and passes only when every run is right.</p>
+          <div id="tests-content"></div>
         </div>
       </section>
 
