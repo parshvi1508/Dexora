@@ -24,11 +24,9 @@ from dexora.server.accounts import (
     GUESTS,
     GUESTS_PER_DAY,
     PROVIDERS,
-    DemoClient,
     delete_old_guests,
     delete_workspace,
     demo_calls_left,
-    demo_model,
     judge_key,
     new_guest,
     save_model_key,
@@ -52,7 +50,7 @@ from dexora.server.core.auth import (
 )
 from dexora.server.core.config import settings
 from dexora.server.core.errors import error_response, soft_endpoint
-from dexora.server.demo import recorded_run, run_agent
+from dexora.server.demo import recorded_run, run_agent_now
 from dexora.server.engines import why
 from dexora.server.engines.llm_client import ChatError
 from dexora.server.models.trace import TraceIngest
@@ -292,9 +290,8 @@ async def run_demo(
         return error_response(429, "DEMO_USED_UP", DEMO_USED_UP)
     else:
         try:
-            model = await demo_model(db, tenant_id)
-            run = await run_agent(DemoClient(why._llm, db, tenant_id), model)
-        except ChatError as exc:
+            run = await run_agent_now(db, tenant_id)
+        except (ChatError, why.NotReplayable) as exc:
             return error_response(502, "DEMO_FAILED", f"The model did not answer: {exc}")
     payload = TraceIngest(**run)
     if ctx is None:

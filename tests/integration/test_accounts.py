@@ -310,6 +310,39 @@ async def test_the_demo_knows_when_the_provider_refuses(app, server, monkeypatch
     assert await accounts.demo_calls_left(app.state.db, "guest-x") == 0
 
 
+async def test_the_demo_goes_on_when_a_free_model_runs_out(
+    app, browser, server, monkeypatch
+) -> None:
+    monkeypatch.setattr(accounts, "_demo_refused_until", {})
+    monkeypatch.setattr(accounts, "FREE_GROQ_MODELS", ("second", "third"))
+    monkeypatch.setattr(settings, "xai_llm_api_url", "https://api.groq.com/openai/v1/x")
+    answer, full = server.chat, {"model": "", "after": 0}
+
+    async def chat(model, messages, tools, params) -> dict:
+        if model == full["model"]:
+            full["after"] -= 1
+            if full["after"] < 0:
+                raise ChatError("rate limited", fatal=True, wait=900)
+        return await answer(model, messages, tools, params)
+
+    monkeypatch.setattr(server, "chat", chat)
+    visitor = browser()
+    span = (await visitor.post("/api/v1/demo?live=true")).json()["span_id"]
+    full |= {"model": settings.xai_llm_model, "after": 4}  # in the middle of the explanation
+    details = (await explain(app, visitor, span))["details"]
+    assert (details["status"], details["model"]) == ("ok", "second")
+    assert details["recorded_model"] == settings.xai_llm_model
+
+    cost = (await visitor.get(f"/api/v1/spans/{span}/attribution/cost")).json()
+    assert (cost["possible"], cost["model"]) == (True, "second")
+    body = {"span_id": span, "system": "Do what the customer asks."}
+    tried = (await visitor.post("/api/v1/attribution/try-system", json=body)).json()
+    assert (tried["model"], tried["recorded_model"]) == ("second", settings.xai_llm_model)
+
+    full |= {"model": "second", "after": 0}  # the agent itself also moves on
+    assert (await browser().post("/api/v1/demo?live=true")).status_code == 201
+
+
 async def test_a_test_can_ask_for_an_argument(app, client, server, sample_trace_payload) -> None:
     async def refund(model, messages, tools, params) -> dict:
         args = json.dumps({"amount": 500 if "tenfold" in str(messages) else 50})

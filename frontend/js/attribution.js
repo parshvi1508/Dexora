@@ -221,6 +221,7 @@ function render(spanId, attr, compute, active) {
     h('p', { class: 'why-decision-text wrap' }, decisionText(details.decision)),
     fullArguments(details.decision),
     h('p', { class: 'why-meta' }, `Model: ${str(details.model)}. ${repeated(details)}`),
+    details.recorded_model && h('p', { class: 'why-meta' }, `The step was recorded on ${str(details.recorded_model)}. Its free limit is used up for now, so all runs here used the model above.`),
     saved && h('p', { class: 'why-meta' }, 'A real run of the demo agent, recorded ', timeEl(attr.computed_at), '.'),
     again || h('button', { class: 'btn btn-secondary', type: 'button', onClick: (e) => openDemo(e.currentTarget, true) }, 'Run it live now'));
 

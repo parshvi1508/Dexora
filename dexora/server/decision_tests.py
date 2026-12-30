@@ -20,7 +20,7 @@ from dexora.server.engines.why import (
     compare,
     load_call,
     numbered_parts,
-    paid,
+    run_paid,
     without,
 )
 
@@ -69,8 +69,8 @@ def system_of(messages: list[dict]) -> str | None:
 
 async def try_system(db: DatabasePool, call: Call, system: str) -> dict:
     """Repeat a step with another system prompt. Raises NotReplayable."""
-    async with paid(db, call) as ready:
-        return await compare(ready, with_system(call.messages, system), call.model)
+    messages = with_system(call.messages, system)
+    return await run_paid(db, call, lambda ready: compare(ready, messages, ready.model))
 
 
 async def save_test(
@@ -131,8 +131,12 @@ async def run_test(
         tenant_id=tenant_id,
         is_demo=row["is_demo"],
     )
-    async with paid(db, call) as ready:
-        runs = await _repeat(ready, messages, RUNS)
+
+    async def repeat(ready: Call) -> dict[str, Any]:
+        return {"runs": await _repeat(ready, messages, RUNS), "model": ready.model}
+
+    done = await run_paid(db, call, repeat)
+    runs = done["runs"]
     if len(runs) < RUNS:
         raise NotReplayable("The model did not answer every run. Try again later.")
     problems = [judge(r, expect) for r in runs]
@@ -140,7 +144,7 @@ async def run_test(
         "passed": not any(problems),
         "right": problems.count(None),
         "runs": [{**r.summary(), "problem": p} for r, p in zip(runs, problems)],
-        "model": call.model,
+        "model": done["model"],
         "changed_system": bool(system),
     }
     if not system and not model:  # a trial of something else is not the state of the test

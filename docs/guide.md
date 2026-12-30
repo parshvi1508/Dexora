@@ -2,7 +2,7 @@
 
 This page shows how to use Dexora with your own agent.
 
-You need a server first. Use the [live site](https://dexora-s608.onrender.com), or [run your own](setup.md).
+You need a server first. Use the [live site](https://dexora.parshvi.tech), or [run your own](setup.md).
 
 ## Install
 

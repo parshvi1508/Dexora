@@ -22,6 +22,7 @@ from dexora.server.core.config import settings
 from dexora.server.core.db import DatabasePool
 from dexora.server.core.jsonsafe import clean_json, loads
 from dexora.server.engines import why
+from dexora.server.engines.decisions import Decision
 from dexora.server.engines.llm_client import ChatError
 
 log = logging.getLogger(__name__)
@@ -61,6 +62,24 @@ async def run_agent(client: Any, model: str) -> dict:
     """The demo agent, once. Raises ChatError."""
     params = {"temperature": 0.0, "tool_choice": "required"}
     return await run_once(client, "demo-support-agent", model, SYSTEM, REQUEST, TOOLS, params)
+
+
+async def run_agent_now(db: DatabasePool, tenant_id: str) -> dict:
+    """The demo agent on a free model that answers. Raises ChatError or NotReplayable."""
+
+    async def ask(ready: why.Call) -> dict:
+        try:
+            return await run_agent(ready.client, ready.model)
+        except ChatError as exc:
+            if exc.wait:
+                raise why.RateLimited(str(exc)) from exc
+            raise
+
+    model = await demo_model(db, tenant_id)
+    call = why.Call(model, [], Decision(), tenant_id=tenant_id, is_demo=True)
+    run = await why.run_paid(db, call, ask)
+    run.pop("recorded_model", None)
+    return run
 
 
 async def run_once(

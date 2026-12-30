@@ -11,7 +11,7 @@ import asyncio
 import logging
 import re
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
@@ -39,6 +39,7 @@ MAX_SUSPECTS = 3  # parts that such a model is asked about MANY_RUNS times
 BLAME_CHANCE = 0.02  # a part is blamed when chance explains its result less often than this
 DOUBT_CHANCE = 0.2  # up to here a part may matter, and the answer is "not sure"
 MAX_PARTS = 12
+MIN_FREE_CALLS = 10  # with fewer left on a free model, the demo moves to the next one
 MIN_DOCUMENT_CHARS = 8
 GROUP_PROBES = 12  # single runs that narrow a combination of parts down, or a long part
 MAX_FOCUS = 3  # long parts that are narrowed down to a sentence
@@ -51,6 +52,10 @@ _slots = asyncio.Semaphore(settings.xai_max_concurrent)
 
 class NotReplayable(Exception):
     """The step cannot be explained. The message is shown to the user."""
+
+
+class RateLimited(NotReplayable):
+    """The provider refuses this model for longer than a run can wait."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,6 +240,38 @@ async def paid(db: DatabasePool, call: Call) -> AsyncIterator[Call]:
         yield replace(call, client=accounts.DemoClient(_llm, db, call.tenant_id))
     else:
         yield replace(call, client=accounts.capped(_llm, db, call.tenant_id))
+
+
+async def on_free_model(db: DatabasePool, call: Call) -> Call:
+    """The call, for the demo on a model that still has free calls."""
+    if not call.is_demo:
+        return call
+    left = await accounts.demo_budget(db, call.tenant_id)
+    best = await accounts.demo_model(db, call.tenant_id)
+    if left.get(call.model, 0) >= MIN_FREE_CALLS or left[best] <= left.get(call.model, 0):
+        return call
+    return replace(call, model=best)
+
+
+async def run_paid(
+    db: DatabasePool, call: Call, work: Callable[[Call], Awaitable[dict[str, Any]]]
+) -> dict[str, Any]:
+    """Do the work with the client that the tenant pays for. Raises NotReplayable.
+
+    When a free model of the demo reaches its limit, the work starts again on the next one.
+    `recorded_model` in the result then names the model that the step was recorded on."""
+    current = await on_free_model(db, call)
+    while True:
+        try:
+            async with paid(db, current) as ready:
+                result = await work(ready)
+            break
+        except RateLimited:
+            other = await on_free_model(db, current)
+            if other.model == current.model:
+                raise
+            current = other
+    return result if current.model == call.model else {**result, "recorded_model": call.model}
 
 
 # --- parts of the prompt ------------------------------------------------------
@@ -441,6 +478,8 @@ async def _run(call: Call, messages: list[dict], model: str | None = None) -> De
                 model or call.model, messages, call.tools, call.params
             )
         except ChatError as exc:
+            if exc.wait:
+                raise RateLimited(str(exc)) from exc
             if exc.fatal:
                 raise NotReplayable(str(exc)) from exc
             log.warning("replay failed: %s", exc)
@@ -801,6 +840,7 @@ async def preview(db: DatabasePool, span_id: uuid.UUID, blob: BlobStore | None =
     if call is None:
         return {"possible": False, "reason": "This step does not exist."}
     who = await accounts.payer(db, call.tenant_id, call.is_demo)
+    call = await on_free_model(db, call)
     cost = estimate(call, who.url)
     result = {**cost, "paid_by": who.kind, "possible": True, "reason": None}
     if who.kind == "nobody" or who.kind == "server" and not _llm.configured:
@@ -830,8 +870,7 @@ async def compute_attribution(
         call = await load_call(db, blob, span_id)
         if call is None:
             return None
-        async with paid(db, call) as ready:
-            result = await explain(ready)
+        result = await run_paid(db, call, explain)
     except NotReplayable as exc:
         result = failure(str(exc))
     return await store(db, span_id, result)
@@ -897,8 +936,8 @@ async def what_if(
     if call is None:
         return None
     removed = await numbered_parts(db, call, span_id, remove)
-    async with paid(db, call) as ready:
-        result = await compare(ready, without(call.messages, removed), call.model)
+    messages = without(call.messages, removed)
+    result = await run_paid(db, call, lambda ready: compare(ready, messages, ready.model))
     return {"span_id": str(span_id), "removed": [asdict(p) for p in removed], **result}
 
 

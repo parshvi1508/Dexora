@@ -2,7 +2,7 @@
 
 This page shows how to run your own Dexora server.
 
-You do not need this page to try Dexora. The [live site](https://dexora-s608.onrender.com) works without an account. To put a server on the internet for free, read [DEPLOYMENT.md](../DEPLOYMENT.md).
+You do not need this page to try Dexora. The [live site](https://dexora.parshvi.tech) works without an account. To put a server on the internet for free, read [DEPLOYMENT.md](../DEPLOYMENT.md).
 
 ## Where to run the server
 

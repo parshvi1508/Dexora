@@ -101,11 +101,20 @@ async def run_prompt(
 
     tools = [{"type": "function", "function": t.model_dump()} for t in payload.tools]
     call = Call(model, [], Decision(), tools, params, tenant_id=ctx.tenant_id, is_demo=free)
-    try:
-        async with why.paid(db, call) as ready:
-            run = await run_once(
-                ready.client, AGENT, model, payload.system, payload.request, tools, params
+
+    async def ask(ready: Call) -> dict:
+        try:
+            return await run_once(
+                ready.client, AGENT, ready.model, payload.system, payload.request, tools, params
             )
+        except ChatError as exc:
+            if exc.wait:
+                raise why.RateLimited(f"The model did not answer: {exc}") from exc
+            raise
+
+    try:
+        run = await why.run_paid(db, call, ask)
+        run.pop("recorded_model", None)
     except NotReplayable as exc:
         return error_response(400, "NOT_REPLAYABLE", str(exc))
     except ChatError as exc:
