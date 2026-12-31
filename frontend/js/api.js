@@ -50,6 +50,16 @@ export function onAuthError(fn) {
   authHandler = fn;
 }
 
+/** What the server said went wrong. A refused field comes as a list: [{ loc: ["body", "tools", 0, "name"], msg }]. */
+function reasonOf(body) {
+  if (body?.error?.message) return String(body.error.message);
+  if (typeof body?.detail === 'string') return body.detail;
+  const first = Array.isArray(body?.detail) ? body.detail[0] : null;
+  if (typeof first?.msg !== 'string') return '';
+  const where = (Array.isArray(first.loc) ? first.loc.slice(1) : []).map((p) => (typeof p === 'number' ? p + 1 : p)).join(' ');
+  return where ? `${where}: ${first.msg}` : first.msg;
+}
+
 async function request(path, { acceptStatus, mayBeForbidden, ...opts } = {}) {
   const keyUsed = apiKey;
   const headers = { ...opts.headers };
@@ -67,8 +77,7 @@ async function request(path, { acceptStatus, mayBeForbidden, ...opts } = {}) {
 
   if (!res.ok && res.status !== acceptStatus) {
     const body = await res.json().catch(() => null);
-    const detail = typeof body?.detail === 'string' ? body.detail : null;
-    const err = new Error(String(body?.error?.message || detail || `HTTP ${res.status}`));
+    const err = new Error(reasonOf(body) || `The server answered with an error (HTTP ${res.status}). Try again.`);
     err.status = res.status;
     err.code = body?.error?.code;
     err.detail = body?.error?.detail;

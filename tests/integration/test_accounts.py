@@ -657,3 +657,20 @@ async def test_langfuse_runs_are_imported_once_and_can_be_explained(
     assert (resp.status_code, len(asked)) == (422, count)
     resp = await ann.post(url, json={**body, "secret_key": "wrong"})
     assert "did not accept" in resp.json()["error"]["message"]
+
+
+async def test_an_explanation_moves_on_when_our_own_count_of_a_model_is_full(
+    app, browser, server, monkeypatch
+) -> None:
+    monkeypatch.setattr(accounts, "_demo_refused_until", {})
+    monkeypatch.setattr(accounts, "FREE_GROQ_MODELS", ("second",))
+    monkeypatch.setattr(settings, "xai_llm_api_url", "https://api.groq.com/openai/v1/x")
+    visitor, db = browser(), app.state.db
+    span = (await visitor.post("/api/v1/demo?live=true")).json()["span_id"]
+    # Enough calls to begin with, and too few to finish.
+    await db.execute("DELETE FROM daily_usage")
+    kind = accounts._of_model(settings.xai_llm_model)
+    used = settings.demo_calls_per_day - why.MIN_FREE_CALLS
+    assert await accounts.spend(db, accounts.EVERYONE, kind, used, settings.demo_calls_per_day)
+    details = (await explain(app, visitor, span))["details"]
+    assert (details["status"], details["model"]) == ("ok", "second"), details

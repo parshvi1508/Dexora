@@ -7,7 +7,7 @@ import { offerTour } from './tour.js';
 import { stillHere } from './router.js';
 
 const POLL_MS = 3000;
-const MAX_POLLS = 120; // a free model key allows about ten calls a minute
+const MAX_POLLS = 300; // 15 minutes, after which the server gives up as well
 const RISKS = {
   memory_override: 'Retrieved text decided this, and the question did not matter.',
   high: 'Retrieved text mattered more than the question.',
@@ -25,6 +25,7 @@ const NOTES = {
   some_runs_failed: 'The model did not answer some runs. Parts without a result say so.',
 };
 
+const startedAt = new Map(); // when this page asked for an explanation, by step
 let currentSpanId = null;
 let reload = () => {};
 let openDemo = () => {};
@@ -40,6 +41,7 @@ export function attributionReady(spanId) {
 }
 
 export function resetAttribution() {
+  startedAt.clear();
   currentSpanId = null;
   byId('attr-content').replaceChildren();
 }
@@ -102,11 +104,20 @@ export function loadAttribution(spanId) {
       computing = data.computing !== false;
     } catch (err) {
       if (!active()) return;
+      if (polls && polls < MAX_POLLS && (err.status === 0 || err.status === 429 || err.status >= 500)) {
+        polls++; // the work goes on at the server, so a bad moment of the network ends nothing
+        timer = setTimeout(load, POLL_MS);
+        return;
+      }
       if (err.status !== 404) {
         box.replaceChildren(errorState(`Could not load the explanation: ${err.message}`, load));
         return;
       }
       computing = err.detail?.computing !== false;
+      if (!polls && err.detail?.computing === true) { // somebody came back to a page they had left
+        polls = 1;
+        box.replaceChildren(waiting(spanId));
+      }
     }
     if (!active()) return;
     if (found && !(polls && attempt(found) === oldId)) {
@@ -122,12 +133,13 @@ export function loadAttribution(spanId) {
       timer = setTimeout(load, POLL_MS);
     } else if (polls) {
       polls = 0;
-      box.replaceChildren(errorState('No result yet. The server log shows whether the computation failed.', load));
+      box.replaceChildren(errorState('There is still no result. The model may be busy. Look again in a few minutes.', load));
     } else box.replaceChildren(notComputed(spanId, compute, active));
   }
 
   async function compute() {
-    box.replaceChildren(loadingState('Repeating the call without each part. A free model key allows about 10 calls a minute, so this can take 2 to 5 minutes. You can leave this page and come back.'));
+    startedAt.set(spanId, Date.now());
+    box.replaceChildren(waiting(spanId));
     try {
       await api.triggerAttribution(spanId);
       if (!active()) return;
@@ -143,6 +155,24 @@ export function loadAttribution(spanId) {
   reload = load;
   box.replaceChildren(loadingState('Loading explanation...'));
   load();
+}
+
+/** Shown while the server repeats the call. The seconds show that it did not stop. */
+function waiting(spanId) {
+  const seconds = h('p', { class: 'why-meta', 'aria-hidden': 'true' }, 'Working...');
+  const began = startedAt.get(spanId);
+  if (!began) return waitingText(); // started in another tab or before a reload
+  const timer = setInterval(() => {
+    if (!seconds.isConnected) clearInterval(timer);
+    else seconds.textContent = `${Math.round((Date.now() - began) / 1000)} s so far`;
+  }, 1000);
+  const box = waitingText();
+  box.append(seconds);
+  return box;
+}
+
+function waitingText() {
+  return loadingState('Repeating the call without each part. This often takes about a minute, and 5 minutes or more when the model is busy. You can leave this page and come back.');
 }
 
 const PAID_BY = {

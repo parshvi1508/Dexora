@@ -20,7 +20,16 @@ log = logging.getLogger(__name__)
 
 
 class RateLimiter:
-    __slots__ = ("_rpm", "_window", "_hits", "_max_keys", "_ingest_rpm", "_trust_proxy", "_known")
+    __slots__ = (
+        "_rpm",
+        "_window",
+        "_hits",
+        "_max_keys",
+        "_ingest_rpm",
+        "_trust_proxy",
+        "_ip_header",
+        "_known",
+    )
 
     def __init__(
         self,
@@ -28,16 +37,20 @@ class RateLimiter:
         max_keys: int = 10000,
         ingest_per_minute: int | None = None,
         trust_proxy: bool = False,
+        ip_header: str = "",
     ) -> None:
         self._rpm = requests_per_minute
         self._ingest_rpm = ingest_per_minute or requests_per_minute
         self._trust_proxy = trust_proxy
+        self._ip_header = ip_header
         self._window = 60.0
         self._hits: dict[str, deque[float]] = {}
         self._max_keys = max_keys
         self._known: set[str] = set()  # budgets of accepted keys
 
     def _client_key(self, request: Request) -> str:
+        if self._ip_header and (address := request.headers.get(self._ip_header)):
+            return address.strip()
         forwarded = request.headers.get("x-forwarded-for")
         if forwarded and self._trust_proxy:
             return forwarded.split(",")[0].strip()

@@ -79,3 +79,14 @@ class TestCORS:
         )
         assert resp.status_code == 200
         assert "access-control-allow-origin" in resp.headers
+
+
+async def test_a_browser_never_mixes_old_and_new_scripts(client: AsyncClient) -> None:
+    for path in ("/", "/js/api.js", "/js/app.js", "/css/theme.css"):
+        resp = await client.get(path)
+        assert (resp.status_code, resp.headers["cache-control"]) == (200, "no-cache"), path
+        again = await client.get(path, headers={"If-None-Match": resp.headers["etag"]})
+        assert (again.status_code, again.headers["cache-control"]) == (304, "no-cache"), path
+    picture = await client.get("/assets/web/share.jpg")
+    assert "max-age" in picture.headers["cache-control"]
+    assert (await client.get("/api/v1/traces")).headers["cache-control"] == "no-store"

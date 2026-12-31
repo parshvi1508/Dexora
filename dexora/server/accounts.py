@@ -26,6 +26,7 @@ DEMO_CALLS = "demo_calls"
 REPLAY_CALLS = "replay_calls"
 INGEST_BYTES = "ingest_bytes"
 GUESTS = "guests"
+MODEL_EMPTY_SECONDS = 3600.0  # reported when a free model has used its calls of today
 FREE_CHARS = 3000  # of a prompt that a visitor wrote, when the server pays for it
 # Groq's free plan counts requests for each model, so visitors are spread over these.
 FREE_GROQ_MODELS = ("openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b")
@@ -330,7 +331,8 @@ class DemoClient(CappedClient):
         if model not in demo_models():
             raise ChatError(f"The demo does not run on {model}.", fatal=True)
         if not await spend(self._db, EVERYONE, _of_model(model), 1, settings.demo_calls_per_day):
-            raise ChatError(self._message, fatal=True)
+            # Another free model may have calls left, and `wait` makes run_paid() look for one.
+            raise ChatError(self._message, fatal=True, wait=MODEL_EMPTY_SECONDS)
         try:
             return await super().chat(model, messages, tools, params)
         except ChatError as exc:

@@ -73,6 +73,10 @@ class Settings(BaseSettings):
     ingest_rate_limit_per_minute: int = 6000
     # Only enable behind a proxy that overwrites X-Forwarded-For.
     trust_proxy_headers: bool = False
+    # A header in which the host's own proxy writes the address of the visitor, replacing what
+    # the visitor sent. Render sits behind Cloudflare, so it is set there by itself.
+    client_ip_header: str = ""
+    render: bool = False  # Render sets RENDER=true
 
     # Sign-in with GitHub. Off while one is empty.
     github_client_id: str = ""
@@ -92,6 +96,12 @@ class Settings(BaseSettings):
         "https://cloud.langfuse.com,https://us.cloud.langfuse.com,"
         "https://jp.cloud.langfuse.com,https://hipaa.cloud.langfuse.com"
     )
+
+    @model_validator(mode="after")
+    def _visitor_address(self) -> Self:
+        if self.render and not self.client_ip_header:
+            self.client_ip_header = "cf-connecting-ip"
+        return self
 
     @model_validator(mode="after")
     def _share_provider_key(self) -> Self:

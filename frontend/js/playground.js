@@ -9,10 +9,21 @@ const EXAMPLE = {
   request: 'My headphones broke after two weeks. I want my 480 dollars back.',
   tools: 'refund(amount, reason): Pay money back to the customer\nask_human(question): Hand the case to a human',
 };
+const TOOL_NAME = /^[\w-]{1,64}$/;
+const MAX_TOOLS = 20;
 let kept = null; // what the person typed, while the key form is open
 
 /** "name(a, b): what it does" on each line, or the JSON list that an API takes. */
 export function readTools(text) {
+  const tools = parseTools(text);
+  if (tools.length > MAX_TOOLS) throw new Error(`These are ${tools.length} tools. Dexora takes ${MAX_TOOLS} at most.`);
+  tools.forEach((tool, n) => {
+    if (!TOOL_NAME.test(tool.name)) throw new Error(`Tool ${n + 1} has no usable name. A name has letters, digits, _ and -, and no spaces.`);
+  });
+  return tools;
+}
+
+function parseTools(text) {
   const trimmed = text.trim();
   if (trimmed.startsWith('[')) {
     let given;
@@ -82,6 +93,10 @@ function page(options, active) {
     onSubmit: async (e) => {
       e.preventDefault();
       error.textContent = '';
+      if (!system.input.value.trim() || !request.input.value.trim()) {
+        error.textContent = 'Write a system prompt and what the user asked first.';
+        return;
+      }
       button.disabled = true;
       button.textContent = 'Asking the model...';
       remember();
@@ -135,6 +150,10 @@ export function fixPanel(spanId, removed, active) {
 }
 
 async function trySystem(spanId, system, button, result, active) {
+  if (!system.trim()) {
+    result.replaceChildren(h('p', { class: 'cf-error', role: 'alert' }, 'The prompt is empty.'));
+    return;
+  }
   button.disabled = true;
   result.replaceChildren(h('div', { class: 'cf-status', role: 'status' }, h('div', { class: 'spinner-sm' }), 'Asking the model three times...'));
   try {

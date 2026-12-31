@@ -19,6 +19,8 @@ import { loadTraceDetail, loadTraces, refreshTraces, resetTraces, setTraceFilter
 const KEY_FORMAT = /^dxr_[\x21-\x7e]+$/;
 const REFUSED = {
   401: 'Dexora did not accept that key. It may be mistyped, revoked, or from another server.',
+  demoOver: 'Your demo is over, because it is deleted after a day. Start a new one, or sign in to keep your work.',
+  sessionOver: 'You are signed out, because your session ended. Sign in again.',
   signin: {
     cancelled: 'You did not finish signing in with GitHub.',
     expired: 'That sign-in was too old. Try again.',
@@ -109,7 +111,11 @@ byId('key-form').addEventListener('submit', async (e) => {
   }
 });
 
-api.onAuthError((status) => lock(REFUSED[status]));
+api.onAuthError((status) => {
+  // Without a key it was a session that ended, so there is no key to complain about.
+  const guest = api.getWorkspace()?.kind === 'guest';
+  lock(api.getApiKey() ? REFUSED[status] : guest ? REFUSED.demoOver : REFUSED.sessionOver);
+});
 byId('btn-forget-key').addEventListener('click', async () => {
   try {
     await api.logout();

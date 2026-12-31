@@ -144,6 +144,7 @@ def create_app() -> FastAPI:
         requests_per_minute=settings.rate_limit_per_minute,
         ingest_per_minute=settings.ingest_rate_limit_per_minute,
         trust_proxy=settings.trust_proxy_headers,
+        ip_header=settings.client_ip_header,
         max_keys=settings.rate_limit_max_keys,
     )
     app.middleware("http")(_rate_limiter)
@@ -163,8 +164,14 @@ def create_app() -> FastAPI:
         response = await call_next(request)
         response.headers["X-Request-Id"] = rid
         response.headers.update(SECURITY_HEADERS)
-        if response.headers.get("content-type", "").startswith("text/html"):
-            # The page names the version of its CSS and JS, so a stale copy keeps the old look.
+        path = request.url.path
+        if path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        elif path.startswith("/assets/") and response.status_code < 400:
+            response.headers.setdefault("Cache-Control", "public, max-age=86400")
+        else:
+            # The scripts import each other without a version. A browser that kept one of them
+            # after a deploy would mix old and new, and the page would not start.
             response.headers.setdefault("Cache-Control", "no-cache")
         return response
 

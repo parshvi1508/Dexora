@@ -40,3 +40,10 @@ class TestSettings:
         assert other.xai_llm_api_key == ""
         own = Settings(xai_llm_api_url="https://a.example/v1", xai_llm_api_key="x", **judge)
         assert own.xai_llm_api_key == "x"
+
+    def test_the_visitor_address_comes_from_the_proxy_of_render(self) -> None:
+        assert Settings(_env_file=None, render=False).client_ip_header == ""
+        assert Settings(_env_file=None, render=True).client_ip_header == "cf-connecting-ip"
+        assert Settings(_env_file=None, render=True, client_ip_header="x-ip").client_ip_header == (
+            "x-ip"
+        )

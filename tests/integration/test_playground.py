@@ -116,3 +116,14 @@ async def test_others_cannot_read_or_repeat_a_prompt(browser, server, monkeypatc
 @pytest.mark.parametrize("change", [{"system": ""}, {"tools": [{"name": "no spaces"}]}])
 async def test_a_wrong_form_is_refused(client, change) -> None:
     assert (await client.post("/api/v1/playground", json={**PROMPT, **change})).status_code == 422
+
+
+async def test_a_blank_prompt_costs_no_model_call(browser, server) -> None:  # noqa: F811
+    visitor = browser()
+    span = (await visitor.post("/api/v1/demo")).json()["span_id"]
+    for change in ({"system": " \n "}, {"request": "   "}):
+        resp = await visitor.post("/api/v1/playground", json={**PROMPT, **change})
+        assert resp.status_code == 422
+    body = {"span_id": span, "system": "  "}
+    assert (await visitor.post("/api/v1/attribution/try-system", json=body)).status_code == 422
+    assert server.calls == 0

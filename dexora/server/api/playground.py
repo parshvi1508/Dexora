@@ -34,6 +34,7 @@ from dexora.server.models.trace import CleanStr, TraceIngest
 router = APIRouter()
 
 AGENT = "my-prompt"
+NOT_BLANK = r"\S"
 NEEDED_CALLS = 20  # one run and its explanation
 # On the server's own key a stranger's prompt stays small.
 FREE_TOKENS = 1000
@@ -48,15 +49,15 @@ class ToolSpec(BaseModel):
 
 
 class PlaygroundRequest(BaseModel):
-    system: CleanStr = Field(min_length=1, max_length=50_000)
-    request: CleanStr = Field(min_length=1, max_length=20_000)
+    system: CleanStr = Field(min_length=1, max_length=50_000, pattern=NOT_BLANK)
+    request: CleanStr = Field(min_length=1, max_length=20_000, pattern=NOT_BLANK)
     tools: list[ToolSpec] = Field(default_factory=list, max_length=20)
     model: CleanStr | None = Field(default=None, min_length=1, max_length=128)
 
 
 class SystemRequest(BaseModel):
     span_id: UUID
-    system: Annotated[CleanStr, Field(min_length=1, max_length=100_000)]
+    system: Annotated[CleanStr, Field(min_length=1, max_length=100_000, pattern=NOT_BLANK)]
 
 
 async def _is_free(db: DatabasePool, tenant_id: str) -> bool:
