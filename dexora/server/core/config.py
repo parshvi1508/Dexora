@@ -90,7 +90,7 @@ class Settings(BaseSettings):
     workspace_calls_per_day: int = 2000
     # The demo agent and its Why? are paid with XAI_LLM_API_KEY. Model calls a day; 0 turns it off.
     demo_calls_per_day: int = 0
-    demo_calls_per_workspace: int = 70
+    demo_calls_per_workspace: int = 120  # one explanation can take 75
     # Langfuse servers that runs may be imported from, separated by commas.
     langfuse_urls: str = (
         "https://cloud.langfuse.com,https://us.cloud.langfuse.com,"

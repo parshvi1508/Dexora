@@ -26,6 +26,8 @@ DEMO_CALLS = "demo_calls"
 REPLAY_CALLS = "replay_calls"
 INGEST_BYTES = "ingest_bytes"
 GUESTS = "guests"
+ENOUGH_CALLS = 40  # left on a free model, to give it to a workspace
+MAX_GIVEN = 1000
 MODEL_EMPTY_SECONDS = 3600.0  # reported when a free model has used its calls of today
 FREE_CHARS = 3000  # of a prompt that a visitor wrote, when the server pays for it
 # Groq's free plan counts requests for each model, so visitors are spread over these.
@@ -142,6 +144,7 @@ async def spend(db: DatabasePool, tenant_id: str, kind: str, amount: int, limit:
 
 # The provider can refuse before our own count is used up, because the key is also used elsewhere.
 _demo_refused_until: dict[str, float] = {}
+_given_model: dict[str, str] = {}  # the demo model of each workspace, the latest used last
 
 
 def demo_models() -> list[str]:
@@ -194,9 +197,21 @@ async def demo_calls_left(db: DatabasePool, tenant_id: str, model: str | None = 
 
 
 async def demo_model(db: DatabasePool, tenant_id: str) -> str:
-    """The model with most calls left. The first one of them, so that the server's own is usual."""
+    """The model a workspace stays on while it has calls, so that its runs can be compared.
+
+    A provider limits the calls a minute of each model. New workspaces therefore take turns:
+    two visitors on one model would wait for each other while another model is idle."""
     budget = await demo_budget(db, tenant_id)
-    return max(budget, key=lambda m: budget[m])
+    enough = min(ENOUGH_CALLS, max(budget.values()))
+    models = [m for m, left in budget.items() if left >= enough]
+    given = _given_model.pop(tenant_id, None)
+    if given not in models:
+        turns = list(_given_model.values())[::-1]  # the latest first
+        given = max(models, key=lambda m: turns.index(m) if m in turns else len(turns))
+    _given_model[tenant_id] = given  # now the latest
+    if len(_given_model) > MAX_GIVEN:
+        del _given_model[next(iter(_given_model))]
+    return given
 
 
 async def ingest_fits(db: DatabasePool, tenant_id: str, size: int) -> bool:

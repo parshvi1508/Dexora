@@ -43,6 +43,7 @@ def server(monkeypatch) -> Model:
     """The server's own model, with the demo and sign-in switched on."""
     model = Model()
     monkeypatch.setattr(why, "_llm", model)
+    monkeypatch.setattr(accounts, "_given_model", {})
     for name, value in {
         "github_client_id": "id",
         "github_client_secret": "secret",
@@ -674,3 +675,18 @@ async def test_an_explanation_moves_on_when_our_own_count_of_a_model_is_full(
     assert await accounts.spend(db, accounts.EVERYONE, kind, used, settings.demo_calls_per_day)
     details = (await explain(app, visitor, span))["details"]
     assert (details["status"], details["model"]) == ("ok", "second"), details
+
+
+async def test_visitors_at_the_same_time_get_different_models(app, server, monkeypatch) -> None:
+    monkeypatch.setattr(accounts, "_demo_refused_until", {})
+    monkeypatch.setattr(accounts, "FREE_GROQ_MODELS", ("second", "third"))
+    monkeypatch.setattr(settings, "xai_llm_api_url", "https://api.groq.com/openai/v1/x")
+    db, own = app.state.db, settings.xai_llm_model
+    given = [await accounts.demo_model(db, f"guest-{n}") for n in "abcd"]
+    assert given == [own, "second", "third", own]
+    # Each stays on its model, also after others came.
+    assert [await accounts.demo_model(db, f"guest-{n}") for n in "abcd"] == given
+    # Until that model is nearly used up.
+    used = settings.demo_calls_per_day - 5
+    assert await accounts.spend(db, accounts.EVERYONE, accounts._of_model("second"), used, 90)
+    assert await accounts.demo_model(db, "guest-b") != "second"
