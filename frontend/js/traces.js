@@ -80,7 +80,7 @@ function traceRow(t) {
   const href = isUuid(t.id) ? `#/traces/${t.id}` : '#/';
   return h('tr', { onClick: (e) => { if (!e.target.closest('a')) navigate(href); } },
     h('td', {}, statusBadge(t.status)),
-    h('td', {}, t.agent_name || '-'),
+    h('td', { class: 'cell-title' }, t.agent_name || '-'),
     h('td', { class: 'mono' }, h('a', { href, title: str(t.id) }, shortId(t.id))),
     h('td', { class: 'mono' }, formatMs(durationMs(t.started_at, t.ended_at))),
     h('td', { class: 'mono col-optional' }, num(t.total_tokens) ? num(t.total_tokens).toLocaleString() : '-'),

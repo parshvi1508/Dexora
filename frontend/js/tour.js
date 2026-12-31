@@ -38,7 +38,6 @@ function show(next, direction) {
   const target = document.querySelector(at);
   target.classList.add('tour-target');
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  target.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'center' });
   const forward = go
     ? h('a', { class: 'btn btn-primary', href: go, onClick: closeTour }, 'Try my own prompt')
     : h('button', { class: 'btn btn-primary', type: 'button', onClick: () => show(step + 1, 1) }, 'Next');
@@ -49,4 +48,7 @@ function show(next, direction) {
       step > 0 && h('button', { class: 'btn btn-ghost', type: 'button', onClick: () => show(step - 1, -1) }, 'Back'),
       h('button', { class: 'btn btn-ghost', type: 'button', onClick: closeTour }, 'Close'))));
   forward.focus({ preventScroll: true });
+  // On a phone the card covers the lower part of the screen, so the target goes to the top.
+  const phone = window.matchMedia('(max-width: 720px)').matches;
+  target.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: phone ? 'start' : 'center' });
 }

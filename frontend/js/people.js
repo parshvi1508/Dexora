@@ -48,9 +48,9 @@ function peopleView(data, reload) {
       : str(p.role);
     const canRemove = p.role !== 'owner' && (owner || me);
     return h('tr', {},
-      h('td', {}, str(p.login), me ? ' (you)' : ''),
+      h('td', { class: 'cell-title' }, str(p.login), me ? ' (you)' : ''),
       h('td', {}, role),
-      h('td', {}, timeEl(p.joined_at)),
+      h('td', { 'data-label': 'Joined' }, timeEl(p.joined_at)),
       h('td', {}, canRemove && h('button', {
         class: 'btn btn-ghost', type: 'button',
         onClick: async (e) => {
@@ -72,7 +72,7 @@ function peopleView(data, reload) {
   });
   return [
     h('ul', { class: 'why-meta' }, Object.values(ROLES).map((text) => h('li', {}, text))),
-    h('div', { class: 'table-wrap' }, h('table', { class: 'data-table data-table-static' },
+    h('div', { class: 'table-wrap' }, h('table', { class: 'data-table data-table-static cards' },
       h('thead', {}, h('tr', {}, ['Person', 'Role', 'Joined', ''].map((t) => h('th', {}, t)))), h('tbody', {}, rows))),
     ...(data.can_invite ? [inviteForm(reload)] : []),
     ...(data.invites || []).map((i) => h('p', { class: 'why-meta' }, `Open invite for a ${str(i.role)}, until ${new Date(i.expires_at).toLocaleDateString()} `,

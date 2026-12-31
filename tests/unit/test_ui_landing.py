@@ -30,3 +30,8 @@ def test_the_ids_the_scripts_ask_for_are_on_the_page() -> None:
     )
     for name in set(re.findall(r"byId\('([\w-]+)'\)", app)):
         assert f'id="{name}"' in PAGE, name
+
+
+def test_all_files_carry_the_same_version() -> None:
+    # Mixed versions would load old CSS with new scripts after a deploy.
+    assert len(set(re.findall(r"\?v=(\d+)", PAGE))) == 1

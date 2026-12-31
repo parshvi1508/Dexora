@@ -158,3 +158,13 @@ async def test_bootstrap_key_registers_admin_and_tolerates_failures() -> None:
             raise RuntimeError("relation api_keys does not exist")
 
     assert await ensure_bootstrap_key(Broken(), "dxr_x") is False
+
+
+@pytest.mark.asyncio
+async def test_page_is_never_stale() -> None:
+    """The page names the version of its CSS, so the browser must ask for it again after a deploy."""
+    transport = ASGITransport(app=_app_with(None))
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        page = await client.get("/")
+        assert page.headers["cache-control"] == "no-cache"
+        assert "cache-control" not in (await client.get("/css/views.css")).headers

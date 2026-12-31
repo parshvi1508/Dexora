@@ -62,13 +62,13 @@ function createForm(data, active) {
 
 function table(data, active) {
   const keys = Array.isArray(data.keys) ? data.keys : [];
-  return h('div', { class: 'table-wrap glass-panel' }, h('table', { class: 'data-table data-table-static' },
+  return h('div', { class: 'table-wrap glass-panel' }, h('table', { class: 'data-table data-table-static cards' },
     h('thead', {}, h('tr', {}, ['Name', 'Team', 'Type', 'Last used', ''].map((label) => h('th', {}, label)))),
     h('tbody', {}, keys.map((key) => h('tr', {},
-      h('td', {}, key.name),
-      h('td', {}, key.tenant_id),
-      h('td', {}, key.scope),
-      h('td', {}, key.last_used_at ? timeEl(key.last_used_at) : 'never'),
+      h('td', { class: 'cell-title' }, key.name),
+      h('td', { 'data-label': 'Team' }, key.tenant_id),
+      h('td', { 'data-label': 'Type' }, key.scope),
+      h('td', { 'data-label': 'Last used' }, key.last_used_at ? timeEl(key.last_used_at) : 'never'),
       h('td', {}, key.revoked_at ? h('span', { class: 'badge badge-muted' }, 'revoked')
         : key.id === data.current_key_id ? h('span', { class: 'badge badge-info' }, 'you')
           : key.name === 'bootstrap' ? 'DEXORA_ADMIN_KEY'

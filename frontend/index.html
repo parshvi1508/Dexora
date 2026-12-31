@@ -11,10 +11,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,500;1,600&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/theme.css?v=14">
-  <link rel="stylesheet" href="css/components.css?v=14">
-  <link rel="stylesheet" href="css/views.css?v=14">
-  <link rel="stylesheet" href="css/landing.css?v=14">
+  <link rel="stylesheet" href="css/theme.css?v=15">
+  <link rel="stylesheet" href="css/components.css?v=15">
+  <link rel="stylesheet" href="css/views.css?v=15">
+  <link rel="stylesheet" href="css/landing.css?v=15">
   <script src="js/theme-first.js"></script>
 </head>
 <body class="locked">
@@ -33,7 +33,7 @@
       </div>
       <div class="nav-links">
         <a href="#/" class="nav-link" data-view="traces"><span class="nav-link-icon" aria-hidden="true">⬡</span> Runs</a>
-        <a href="#/start" class="nav-link" data-view="start"><span class="nav-link-icon" aria-hidden="true">＋</span> Try a prompt</a>
+        <a href="#/start" class="nav-link" data-view="start"><span class="nav-link-icon" aria-hidden="true">＋</span> <span>Try<span class="nav-more"> a prompt</span></span></a>
         <a href="#/tests" class="nav-link" data-view="tests"><span class="nav-link-icon" aria-hidden="true">✓</span> Tests</a>
         <a href="#/checks" class="nav-link" data-view="checks"><span class="nav-link-icon" aria-hidden="true">◈</span> Checks</a>
         <a href="#/drift" class="nav-link" data-view="drift"><span class="nav-link-icon" aria-hidden="true">∿</span> Drift</a>
@@ -180,7 +180,7 @@
           <div id="check-filters" class="count-tiles" role="group" aria-label="Filter by result"></div>
           <form id="check-filter-form" class="view-controls" role="search">
             <div class="search-wrap">
-              <span class="search-icon" aria-hidden="true">⌕</span>
+              <span class="search-icon" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.6"/><path d="m10.6 10.6 3.4 3.4"/></svg></span>
               <input type="search" id="filter-check-agent" aria-label="Filter by exact agent name" placeholder="Agent name (exact)" class="input-field">
             </div>
             <button type="submit" class="btn btn-secondary">Filter</button>
@@ -231,7 +231,7 @@
           <h1 class="view-title" tabindex="-1">Runs</h1>
           <form id="trace-filter-form" class="view-controls" role="search">
             <div class="search-wrap">
-              <span class="search-icon" aria-hidden="true">⌕</span>
+              <span class="search-icon" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.6"/><path d="m10.6 10.6 3.4 3.4"/></svg></span>
               <input type="search" id="filter-trace-agent" aria-label="Filter by exact agent name" placeholder="Agent name (exact)" class="input-field">
             </div>
             <label class="check-inline"><input type="checkbox" id="filter-trace-failed"> Failed only</label>
@@ -241,7 +241,7 @@
           </form>
           <p id="trace-total" class="empty-hint"></p>
           <div class="table-wrap glass-panel">
-            <table id="trace-table" class="data-table hidden">
+            <table id="trace-table" class="data-table cards hidden">
               <thead>
                 <tr>
                   <th>Status</th>

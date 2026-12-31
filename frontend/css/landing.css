@@ -365,7 +365,7 @@
 }
 .access h2 { font-size: 26px; margin-bottom: 6px; }
 .access-hint { font-size: 14px; color: var(--text-soft); }
-.access summary { padding: 8px; font-size: 14px; color: var(--action); cursor: pointer; }
+.access summary { padding: 11px 8px; font-size: 14px; color: var(--action); cursor: pointer; }
 .access form { display: flex; flex-direction: column; gap: 12px; padding-top: 8px; text-align: left; }
 .access label { font-weight: 600; }
 .access form .btn { justify-content: center; min-height: 44px; }

@@ -163,6 +163,9 @@ def create_app() -> FastAPI:
         response = await call_next(request)
         response.headers["X-Request-Id"] = rid
         response.headers.update(SECURITY_HEADERS)
+        if response.headers.get("content-type", "").startswith("text/html"):
+            # The page names the version of its CSS and JS, so a stale copy keeps the old look.
+            response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
     max_body_bytes = 1_048_576
